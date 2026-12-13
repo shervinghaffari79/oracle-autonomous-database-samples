@@ -97,6 +97,8 @@ createOCICredential <- function(con, credential_name = "OCI_CRED") {
 createAIProfile <- function(con, 
                             profileName,
                             provider            = "oci",
+                            providerEndpoint    = NULL,
+                            model               = NULL,
                             embeddingModel      = NULL,
                             credentialName      = NULL,
                             vectorIndexName     = NULL,
@@ -112,11 +114,19 @@ createAIProfile <- function(con,
   
   # Build attributes for profile
   attrs <- list(
-    provider              = provider,
     credential_name       = credentialName,
     temperature           = temperature,
     max_tokens            = maxTokens,
     enable_source_offsets = enableSourceOffsets)
+  
+  # Use provider_endpoint (without provider) for OpenAI-compatible local/self-hosted LLMs
+  if (!is.null(providerEndpoint)) {
+    attrs$provider_endpoint <- providerEndpoint
+  } else {
+    attrs$provider <- provider
+  }
+  
+  if (!is.null(model)) attrs$model <- model
   
   # Only add embedding_model if provided (for in-database transformer)
   if (!is.null(embeddingModel)) attrs$embedding_model <- embeddingModel

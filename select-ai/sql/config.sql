@@ -17,20 +17,30 @@ define USER_PASSWORD=''
 -- GENAI
 -- Select AI LLM providers are pluggable. ADB will use the one specified below.
 --
--- The AI provider: oci, azure or google
+-- The AI provider: oci, azure, google, or local (any OpenAI-compatible endpoint such as Ollama/vLLM)
 define AI_PROVIDER='oci'
 -- The Select AI profile name that encapsulates the AI provider info + tables for NL2SQL
 define AI_PROFILE_NAME='genai'
 -- This is a database credential that captures the secret key or other connection info
 define AI_CREDENTIAL_NAME='AI_CRED'
 
--- The endpoint should be the servername only. This is not required for OCI GenAI. 
+-- The endpoint should be the servername only (no https:// prefix or /v1 path). Not required for OCI GenAI.
 -- Examples:
 -- myopenai.openai.azure.com
 -- us-east4-aiplatform.googleapis.com
+-- your-qwen-server.trycloudflare.com  (for local/self-hosted OpenAI-compatible LLM over HTTPS)
 define AI_ENDPOINT=''
--- API key for AI service. This is not required for OCI GenAI.
+-- API key / Bearer token for AI service (required for Azure, Google, and authenticated local LLM proxies; not required for OCI GenAI).
 define AI_KEY=''
+
+-- For Local / OpenAI-compatible LLM providers (AI_PROVIDER='local'):
+-- Model name served by Ollama or vLLM (e.g., 'qwen3.5:9b' for Ollama, 'Qwen/Qwen3.5-9B' for vLLM)
+define AI_MODEL='qwen3.5:9b'
+-- Optional embedding model for RAG. For local LLMs, an in-database ONNX transformer avoids needing a remote embedding API.
+-- Example: 'database:ALL_MINILM_L12_V2' or 'database:MULTILINGUAL_E5_SMALL'
+define AI_EMBEDDING_MODEL='database:ALL_MINILM_L12_V2'
+-- Set to 'true' if AI_ENDPOINT is on a private VCN/VPN reachable via Autonomous Database Private Endpoint; 'false' for public HTTPS endpoints/tunnels.
+define AI_PRIVATE_TARGET='false'
 
 -- For Azure:
 -- Azure OpenAI resource name

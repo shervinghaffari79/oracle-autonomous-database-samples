@@ -40,6 +40,7 @@ Examples using the different APIs
 - **sql/**
 - **python/**
 - **r/**
+- **local-llm/** — End-to-end self-hosted/local LLM setup (Qwen3.5-9B on NVIDIA T4/L4 GPUs with Ollama or vLLM)
 
 Examples using Oracle Machine Learning notebooks
 - **notebooks/sql**

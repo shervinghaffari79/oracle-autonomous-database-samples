@@ -35,20 +35,32 @@ BEGIN
       force => true
   );
 
-  -- create an AI profile that will use the SUPPORT vector that's created in the next step. 
-  -- Start by defining the attributes for the provider and the vector
-  l_attributes := 
-    '{"provider": "&AI_PROVIDER",        
-      "credential_name": "&AI_CREDENTIAL_NAME",              
-      "vector_index_name": "SUPPORT"';
-  
-  -- Azure has different attributes than the other providers.
-  IF upper('&AI_PROVIDER') = 'AZURE' THEN
-    l_attributes := l_attributes || 
-              ',
-              "azure_resource_name": "&AZURE_OPENAI_RESOURCE_NAME",                    
-              "azure_deployment_name": "&AZURE_OPENAI_DEPLOYMENT_NAME",
-              "azure_embedding_deployment_name":"&AZURE_OPENAI_EMBEDDING_DEPLOYMENT_NAME"';
+  -- create an AI profile that will use the SUPPORT vector that's created in the next step.
+  IF upper('&AI_PROVIDER') IN ('LOCAL', 'OPENAI_COMPATIBLE') THEN
+    l_attributes :=
+      '{"provider_endpoint": "https://&AI_ENDPOINT",
+        "credential_name": "&AI_CREDENTIAL_NAME",
+        "model": "&AI_MODEL",
+        "vector_index_name": "SUPPORT"';
+    IF '&AI_EMBEDDING_MODEL' IS NOT NULL THEN
+      l_attributes := l_attributes || ',
+        "embedding_model": "&AI_EMBEDDING_MODEL"';
+    END IF;
+  ELSE
+    -- Start by defining the attributes for the provider and the vector
+    l_attributes :=
+      '{"provider": "&AI_PROVIDER",
+        "credential_name": "&AI_CREDENTIAL_NAME",
+        "vector_index_name": "SUPPORT"';
+
+    -- Azure has different attributes than the other providers.
+    IF upper('&AI_PROVIDER') = 'AZURE' THEN
+      l_attributes := l_attributes ||
+                ',
+                "azure_resource_name": "&AZURE_OPENAI_RESOURCE_NAME",
+                "azure_deployment_name": "&AZURE_OPENAI_DEPLOYMENT_NAME",
+                "azure_embedding_deployment_name":"&AZURE_OPENAI_EMBEDDING_DEPLOYMENT_NAME"';
+    END IF;
   END IF;
   -- Finish the attribute definition
   l_attributes := l_attributes || '}';
@@ -56,7 +68,7 @@ BEGIN
   -- now, create the profile
   dbms_cloud_ai.create_profile (
       profile_name => 'SUPPORT_SITE',
-      attributes => l_attributes      
+      attributes => l_attributes
   );
 END;
 /

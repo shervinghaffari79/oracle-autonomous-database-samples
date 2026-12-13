@@ -14,12 +14,17 @@ WHERE dna.acl = dnp.acl
 ORDER BY host, lower_port, upper_port;
 
 
-BEGIN                                                                          
-  DBMS_NETWORK_ACL_ADMIN.APPEND_HOST_ACE(                                      
-       host => '&AI_ENDPOINT',
-       ace  => xs$ace_type(privilege_list => xs$name_list('http'),             
-                           principal_name => '&USER_NAME',                          
-                           principal_type => xs_acl.ptype_db)                  
- );                                                                            
-END;                                                                           
-/  
+DECLARE
+  l_private_target BOOLEAN := (LOWER('&AI_PRIVATE_TARGET') = 'true');
+BEGIN
+  DBMS_NETWORK_ACL_ADMIN.APPEND_HOST_ACE(
+       host           => '&AI_ENDPOINT',
+       lower_port     => 443,
+       upper_port     => 443,
+       private_target => l_private_target,
+       ace            => xs$ace_type(privilege_list => xs$name_list('http'),
+                                     principal_name => '&USER_NAME',
+                                     principal_type => xs_acl.ptype_db)
+  );
+END;
+/

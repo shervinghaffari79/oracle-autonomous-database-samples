@@ -45,6 +45,27 @@ BEGIN
                   ]          
                   }'
       );
+    ELSIF upper('&AI_PROVIDER') IN ('LOCAL', 'OPENAI_COMPATIBLE') THEN
+      -- OpenAI-compatible self-hosted / local LLM (e.g., Qwen3.5-9B on Ollama or vLLM over HTTPS).
+      -- Specify provider_endpoint instead of provider; Select AI appends /v1/chat/completions automatically.
+      dbms_cloud_ai.create_profile (
+          profile_name => '&AI_PROFILE_NAME',
+          attributes =>
+              '{"provider_endpoint": "https://&AI_ENDPOINT",
+                  "credential_name": "&AI_CREDENTIAL_NAME",
+                  "model": "&AI_MODEL",
+                  "comments": "true",
+                  "conversation": "true",
+                  "object_list": [
+                  {"owner": "&USER_NAME", "name": "GENRE"},
+                  {"owner": "&USER_NAME", "name": "CUSTOMER"},
+                  {"owner": "&USER_NAME", "name": "PIZZA_SHOP"},
+                  {"owner": "&USER_NAME", "name": "STREAMS"},
+                  {"owner": "&USER_NAME", "name": "MOVIES"},
+                  {"owner": "&USER_NAME", "name": "ACTORS"}
+                  ]
+                }'
+      );
     ELSE
       dbms_cloud_ai.create_profile (
           profile_name => '&AI_PROFILE_NAME',
