@@ -183,6 +183,28 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
             if method == "POST" and parsed.path == "/api/ui/db/disconnect":
                 self._send_json(200, be.disconnect_oracle())
                 return
+            if method == "POST" and parsed.path == "/api/ui/db/switch":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                self._send_json(200, be.switch_builtin_db(payload.get("db_id", "")))
+                return
+            if method == "POST" and parsed.path == "/api/ui/db/connect_sqlite":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                self._send_json(
+                    200,
+                    be.connect_sqlite_file(
+                        path=payload.get("path", ""),
+                        label=payload.get("label", ""),
+                    ),
+                )
+                return
+            if method == "POST" and parsed.path == "/api/ui/report/query":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                self._send_json(200, be.run_report_query(payload))
+                return
+            if method == "POST" and parsed.path == "/api/ui/report/ai_search":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                self._send_json(200, be.handle_report_ai_search(payload))
+                return
             if method == "POST" and parsed.path == "/api/ui/chat":
                 payload = json.loads((body or b"{}").decode("utf-8"))
                 self._send_json(200, be.handle_chat(payload))

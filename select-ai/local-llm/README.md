@@ -1,6 +1,13 @@
-# Local Qwen3.5-9B SQL & AI Assistant (T4 / L4 GPU)
+# Local Qwen3.5-9B AI Interactive Report & SQL System (T4 / L4 GPU)
 
-Run **Qwen3.5-9B** locally on an **NVIDIA T4 (16 GB)** or **NVIDIA L4 (24 GB)** GPU to query your **real Oracle Database** (or the built-in MovieStream sample database) in plain English with automatic **SQL generation**, **ReAct agent tools**, and **all 9 chart types** (`bar`, `horizontalBar`, `line`, `pie`, `doughnut`, `polarArea`, `radar`, `scatter`, `bubble`).
+Run **Qwen3.5-9B** locally on an **NVIDIA T4 (16 GB)** or **NVIDIA L4 (24 GB)** GPU with a built-in **Interactive Report + Search with AI** web UI (Persian RTL & English LTR) connected to your **real Oracle Database**, any **SQLite `.db` file**, or the 3 built-in real-world databases (`Core ERP FA`, `Enterprise ERP`, `MovieStream`).
+
+### Key Capabilities
+- **Search with AI + Row Search + Column Pills:** Ask in Persian or English (e.g., *"آنهایی که نام فارسی دارند را بصورت لیست نمایش بده"*, *"بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"*, *"نمودار میله ای هم"*) or click `Row Search` / any column pill for instant scoped search.
+- **Live Removable Filter Chips:** AI commands and manual filters create toggleable, removable filter chips (e.g. `نام فارسی تهی نباشد ×`) applied live to both the table and chart.
+- **Report ↔ Chart Tabs & Edit Chart (`ویرایش نمودار`):** Switch between `گزارش` (`Report`) and `نمودار ×` (`Chart ×`), customize chart type (**all 9 types**: `pie`, `bar`, `horizontalBar`, `line`, `doughnut`, `polarArea`, `radar`, `scatter`, `bubble`), label/value columns, aggregation (`COUNT`/`SUM`/`AVG`/`MIN`/`MAX`), and optional **extra detail columns** (e.g., `PAGE_NUMBER`).
+- **Saved Reports, Column Sorting, Column Picker, Pagination, & Exports:** Save custom report views (`1. گزارش اصلی`), sort any column, pick visible columns, inspect generated SQL, and export CSV/JSON/PNG.
+- **Slide-Over AI Assistant Drawer:** Multi-step ReAct Agent (`distinct_values_check`, `range_values_check`, `execute_sql`, `generate_chart`), freeform cross-table SQL, and local RAG docs.
 
 ---
 
@@ -86,3 +93,16 @@ schtasks /Run /TN "LocalSQLAI-Qwen35"
 | **NVIDIA L4** | 24 GB | `qwen3.5:9b` (~7.1 GB VRAM, `q8_0` KV cache) | `32,768` |
 
 *(Linux/Colab scripts [`server_setup.sh`](server_setup.sh) and [`deploy_colab.sh`](deploy_colab.sh) also support `BACKEND=vllm`.)*
+
+---
+
+## End-to-End Verification
+
+Run the multi-database end-to-end suite (Persian Core ERP, Enterprise Commerce & HR, optional external SQLite `.db` such as Chinook, and MovieStream Agent/RAG) against any live server:
+
+```bash
+python3 select-ai/local-llm/test_interactive_report_e2e.py \
+  --base-url http://<SERVER_IP>:5000 \
+  --chinook-path /path/to/Chinook.sqlite
+```
+

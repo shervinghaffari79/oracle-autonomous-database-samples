@@ -1,283 +1,754 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Local SQL &amp; AI Assistant</title>
+<title>AI Interactive Report &amp; Local SQL System</title>
 <style>
   :root {
-    --accent: #1D4ED8;
-    --accent-hover: #1E40AF;
-    --bg: #F8FAFC;
+    --header-bg: #2B2D30;
+    --header-border: #3F4247;
+    --header-text: #F8FAFC;
+    --accent: #1D6FA5;
+    --accent-hover: #155A8A;
+    --accent-soft: #EFF6FF;
+    --bg: #F5F6F8;
     --card: #FFFFFF;
-    --border: #E2E8F0;
-    --border-strong: #CBD5E1;
-    --text: #0F172A;
+    --surface: #F8FAFC;
+    --border: #E2E6EC;
+    --border-strong: #CBD3DE;
+    --text: #1E293B;
+    --soft: #475569;
     --muted: #64748B;
-    --soft: #334155;
-    --green-bg: #F0FDF4;
-    --green-fg: #166534;
-    --green-bd: #BBF7D0;
-    --danger: #DC2626;
-    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --green-bg: #ECFDF5;
+    --green-fg: #047857;
+    --green-bd: #A7F3D0;
+    --rose-bg: #FEF2F2;
+    --rose-fg: #B91C1C;
+    --rose-bd: #FECACA;
+    --amber-bg: #FFFBEB;
+    --amber-fg: #B45309;
+    --amber-bd: #FDE68A;
+    --font: "Vazirmatn", "IRANSans", "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; font-family: var(--font); color: var(--text); background: var(--bg); font-size: 14px; line-height: 1.5; }
-  button, input, select { font-family: inherit; }
+  html, body {
+    height: 100%; margin: 0; font-family: var(--font); color: var(--text);
+    background: var(--bg); font-size: 13.5px; line-height: 1.5;
+  }
+  button, input, select, textarea { font-family: inherit; }
 
   .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-  /* Minimal Header */
+  /* Top Dark Header (APEX-style clean charcoal bar) */
   .header {
-    height: 56px; flex: 0 0 56px; background: var(--card); border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between; padding: 0 20px; gap: 12px;
+    height: 52px; flex: 0 0 52px; background: var(--header-bg); color: var(--header-text);
+    border-bottom: 1px solid var(--header-border);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 18px; gap: 12px;
   }
-  .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .title { font-size: 15.5px; font-weight: 700; white-space: nowrap; }
-  .model-tag {
-    font-size: 12px; font-family: var(--mono); color: var(--muted);
-    background: #F1F5F9; padding: 3px 8px; border-radius: 6px;
+  .header-start, .header-end { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .brand-title { font-size: 15px; font-weight: 700; white-space: nowrap; letter-spacing: -0.01em; }
+  .hdr-select {
+    background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 6px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; outline: none; cursor: pointer;
+    max-width: 210px;
   }
-  .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .db-badge {
+  .hdr-select option { color: #0F172A; background: #fff; }
+  .hdr-pill {
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 600; background: #F1F5F9; color: var(--soft); border: 1px solid var(--border);
-    max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 11.5px; font-weight: 600; background: rgba(255,255,255,0.1); color: #E2E8F0;
+    border: 1px solid rgba(255,255,255,0.16); white-space: nowrap;
   }
-  .db-badge.oracle { background: var(--green-bg); color: var(--green-fg); border-color: var(--green-bd); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: #94A3B8; flex: 0 0 7px; }
-  .db-badge.oracle .dot { background: #16A34A; }
+  .hdr-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #38BDF8; flex: 0 0 7px; }
+  .hdr-pill.oracle .dot { background: #22C55E; }
+  .hdr-btn {
+    padding: 5px 11px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.08); color: #F8FAFC; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; transition: background .15s;
+  }
+  .hdr-btn:hover { background: rgba(255,255,255,0.18); }
+  .hdr-btn.accent { background: var(--accent); border-color: var(--accent); }
+  .hdr-btn.accent:hover { background: var(--accent-hover); }
 
+  /* Workspace */
+  .main-wrap { flex: 1; overflow-y: auto; padding: 14px 18px 20px; }
+  .report-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(15,23,42,0.04); overflow: visible;
+  }
+
+  /* Interactive Report Toolbar (Search with AI + Row Search + Column Pills + Saved Reports + Actions) */
+  .ir-toolbar {
+    display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px;
+    border-bottom: 1px solid var(--border); background: #FAFBFD; flex-wrap: wrap;
+    border-radius: 8px 8px 0 0;
+  }
+  .ir-search-wrap {
+    flex: 1 1 420px; min-width: 260px; background: var(--card);
+    border: 1.5px solid var(--border-strong); border-radius: 6px; transition: border-color .15s, box-shadow .15s;
+  }
+  .ir-search-wrap:focus-within, .ir-search-wrap.expanded {
+    border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29,111,165,0.13);
+  }
+  .ir-search-row {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  }
+  .ir-search-btn {
+    border: none; background: transparent; color: var(--accent); cursor: pointer;
+    width: 28px; height: 28px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
+    flex: 0 0 28px;
+  }
+  .ir-search-btn:hover { background: var(--accent-soft); }
+  .ir-search-input {
+    flex: 1; border: none; outline: none; font-size: 13.5px; background: transparent;
+    color: var(--text); min-width: 0; padding: 2px 4px;
+  }
+  .ir-clear-btn {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 15px; width: 24px; height: 24px; border-radius: 4px; display: inline-flex;
+    align-items: center; justify-content: center;
+  }
+  .ir-clear-btn:hover { background: #F1F5F9; color: var(--text); }
+
+  /* Pill Strip inside the Search Bar (Search with AI | Row Search | Column Pills) */
+  .ir-pills {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    padding: 5px 8px 7px; border-top: 1px solid #F1F5F9; background: #FCFDFE;
+    border-radius: 0 0 5px 5px;
+  }
+  .ir-pill {
+    border: 1px solid var(--border); background: #F1F5F9; color: var(--soft);
+    border-radius: 4px; padding: 3px 9px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: all .12s; white-space: nowrap;
+  }
+  .ir-pill:hover { background: #E2E8F0; color: var(--text); }
+  .ir-pill.active {
+    background: var(--accent); border-color: var(--accent); color: #fff;
+  }
+  .ir-pill.ai-pill.active {
+    background: #1D6FA5; border-color: #1D6FA5; color: #fff;
+  }
+
+  .ir-controls {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 2px;
+  }
+  .ir-select {
+    height: 36px; border: 1px solid var(--border-strong); background: var(--card);
+    color: var(--text); border-radius: 6px; padding: 0 10px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; outline: none; min-width: 148px;
+  }
+  .icon-btn {
+    height: 36px; min-width: 36px; padding: 0 9px; border: 1px solid var(--border-strong);
+    background: var(--card); color: var(--soft); border-radius: 6px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    font-size: 12.5px; font-weight: 600; position: relative;
+  }
+  .icon-btn:hover { background: #F1F5F9; color: var(--text); }
+  .icon-btn .badge-dot {
+    position: absolute; top: 5px; inset-inline-end: 5px; width: 6px; height: 6px;
+    border-radius: 50%; background: #EA580C;
+  }
+
+  /* Dropdown Menus */
+  .menu-wrap { position: relative; }
+  .dropdown-menu {
+    position: absolute; top: calc(100% + 5px); inset-inline-end: 0; min-width: 220px;
+    background: var(--card); border: 1px solid var(--border-strong); border-radius: 8px;
+    box-shadow: 0 12px 30px rgba(15,23,42,0.14); padding: 5px; z-index: 40; display: none;
+  }
+  .dropdown-menu.open { display: block; }
+  .dropdown-item {
+    width: 100%; border: none; background: transparent; color: var(--text); text-align: start;
+    padding: 7px 10px; border-radius: 5px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .dropdown-item:hover { background: #F1F5F9; }
+  .dropdown-sep { height: 1px; background: var(--border); margin: 4px 0; }
+  .dropdown-hdr { font-size: 11px; font-weight: 700; color: var(--muted); padding: 5px 10px 3px; text-transform: uppercase; }
+
+  /* Sub-bar: Report / Chart Tabs + Active Filter Chips */
+  .ir-subbar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--card);
+    min-height: 44px;
+  }
+  .view-tabs { display: flex; align-items: center; gap: 4px; }
+  .view-tab {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
+    border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: var(--soft); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .view-tab:hover { background: #F1F5F9; color: var(--text); }
+  .view-tab.active {
+    background: var(--accent-soft); color: var(--accent); border-color: #BFDBFE;
+  }
+  .tab-close {
+    border: none; background: transparent; color: inherit; cursor: pointer;
+    font-size: 14px; line-height: 1; padding: 0 2px; opacity: 0.7;
+  }
+  .tab-close:hover { opacity: 1; }
+
+  /* Active Filter Chips */
+  .chips-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .filter-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    background: #F1F5F9; border: 1px solid var(--border-strong); border-radius: 5px;
+    font-size: 12px; font-weight: 600; color: var(--text);
+  }
+  .filter-chip.disabled { opacity: 0.55; text-decoration: line-through; }
+  .filter-chip input[type="checkbox"] { margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .filter-chip .chip-x {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 14px; line-height: 1; padding: 0 2px;
+  }
+  .filter-chip .chip-x:hover { color: var(--rose-fg); }
+  .filter-chip.sql-chip { background: #EEF2FF; border-color: #C7D2FE; color: #3730A3; }
+
+  /* AI Feedback Strip */
+  .ai-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 8px 14px; background: #F0F9FF; border-bottom: 1px solid #BAE6FD; font-size: 12.5px; color: #0C4A6E;
+  }
+  .ai-banner.show { display: flex; }
+  .ai-banner.error { background: var(--rose-bg); border-color: var(--rose-bd); color: var(--rose-fg); }
+  .sql-drawer {
+    display: none; padding: 10px 14px; background: #0F172A; color: #E2E8F0;
+    font-family: var(--mono); font-size: 12px; border-bottom: 1px solid var(--border);
+    white-space: pre-wrap; overflow-x: auto; direction: ltr; text-align: left;
+  }
+  .sql-drawer.open { display: block; }
+
+  /* Data Table (Interactive Report Grid) */
+  .grid-wrap { overflow-x: auto; }
+  table.ir-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.ir-table th {
+    background: #FAFBFD; color: var(--accent); font-weight: 700; padding: 10px 14px;
+    border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer;
+    user-select: none; text-align: center;
+  }
+  table.ir-table th:hover { background: #F1F5F9; }
+  table.ir-table td {
+    padding: 9px 14px; border-bottom: 1px solid #EEF2F6; color: var(--text);
+    text-align: center; vertical-align: middle;
+  }
+  table.ir-table tbody tr:hover { background: #F8FAFC; }
+  .status-badge {
+    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+  }
+  .status-ok { background: var(--green-bg); color: var(--green-fg); border: 1px solid var(--green-bd); }
+  .status-off { background: var(--rose-bg); color: var(--rose-fg); border: 1px solid var(--rose-bd); }
+  .status-warn { background: var(--amber-bg); color: var(--amber-fg); border: 1px solid var(--amber-bd); }
+  .null-cell { color: #CBD5E1; }
+
+  /* Pagination Footer */
+  .ir-footer {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+    padding: 10px 14px; border-top: 1px solid var(--border); background: #FAFBFD;
+    font-size: 12px; color: var(--muted); border-radius: 0 0 8px 8px;
+  }
+  .pager-btns { display: flex; align-items: center; gap: 6px; }
   .btn {
-    padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border-strong);
+    padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border-strong);
     background: var(--card); color: var(--text); font-size: 12.5px; font-weight: 600; cursor: pointer;
   }
-  .btn:hover { background: #F1F5F9; }
+  .btn:hover:not(:disabled) { background: #F1F5F9; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn.sm { padding: 4px 9px; font-size: 12px; }
 
-  /* Chat Canvas */
-  .chat-scroll { flex: 1; overflow-y: auto; padding: 24px 16px 16px; }
-  .container { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-
-  .empty { text-align: center; padding: 36px 8px 12px; }
-  .empty h2 { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
-  .empty p { color: var(--muted); margin: 0 0 22px; font-size: 13.5px; }
-  .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; text-align: left; }
-  .chip {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 14px; cursor: pointer; transition: border-color .15s;
+  /* Chart Workspace (Matching Screenshot 1 + Edit Chart button + 9 chart types) */
+  .chart-view { padding: 14px 18px 20px; }
+  .chart-topbar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 10px; margin-bottom: 12px;
   }
-  .chip:hover { border-color: #93C5FD; }
-  .chip small { display: block; font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; margin-bottom: 4px; }
-  .chip span { font-size: 13px; color: var(--text); font-weight: 500; }
-
-  /* Messages */
-  .msg-user {
-    align-self: flex-end; max-width: 78%; background: var(--accent); color: #fff;
-    padding: 10px 14px; border-radius: 14px 14px 4px 14px;
+  .chart-title-txt { font-size: 15px; font-weight: 700; color: var(--text); }
+  .chart-canvas-wrap {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 12px; background: #fff; border: 1px solid var(--border); border-radius: 8px;
   }
-  .msg-ai {
-    width: 100%; background: var(--card); border: 1px solid var(--border);
-    border-radius: 12px; padding: 15px 17px;
+  .chart-canvas-wrap canvas { display: block; max-width: 100%; }
+  .chart-breakdown {
+    margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
   }
-  .msg-answer { white-space: pre-wrap; }
-  .msg-err {
-    margin-top: 8px; padding: 9px 11px; border-radius: 7px;
-    background: #FEF2F2; border: 1px solid #FECACA; color: var(--danger); font-size: 12.5px;
+  .chart-breakdown-hdr {
+    padding: 7px 12px; background: #FAFBFD; border-bottom: 1px solid var(--border);
+    font-size: 12px; font-weight: 700; color: var(--soft);
   }
 
-  /* Chart Card */
-  .chart-card { margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
-  .chart-bar {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-    padding: 8px 12px; background: #F8FAFC; border-bottom: 1px solid var(--border);
+  /* Slide-over AI Chat / Agent Drawer */
+  .drawer-bg {
+    position: fixed; inset: 0; background: rgba(15,23,42,0.35); display: none; z-index: 60;
   }
-  .chart-title { font-size: 13px; font-weight: 700; color: var(--soft); }
-  .chart-ctrls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-  .mini {
-    padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong);
-    background: #fff; color: var(--soft); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  .drawer-bg.open { display: block; }
+  .drawer {
+    position: fixed; top: 0; bottom: 0; inset-inline-end: 0; width: min(500px, 95vw);
+    background: var(--card); box-shadow: -8px 0 32px rgba(15,23,42,0.2);
+    display: flex; flex-direction: column; z-index: 61;
   }
-  .mini:hover { background: #F1F5F9; }
-  .chart-body { padding: 10px; width: 100%; overflow-x: auto; }
-  .chart-body canvas { display: block; width: 100%; }
+  .drawer-hdr {
+    padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex;
+    align-items: center; justify-content: space-between; gap: 10px; background: #FAFBFD;
+  }
+  .drawer-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .drawer-foot { padding: 10px 14px; border-top: 1px solid var(--border); display: flex; gap: 6px; }
+  .chat-msg { padding: 10px 12px; border-radius: 10px; font-size: 13px; max-width: 94%; white-space: pre-wrap; }
+  .chat-msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+  .chat-msg.ai { align-self: flex-start; background: #F8FAFC; border: 1px solid var(--border); width: 100%; }
 
-  /* Data Table */
-  .tbl-wrap { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: auto; max-height: 260px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th { position: sticky; top: 0; background: #F8FAFC; text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); color: var(--soft); white-space: nowrap; }
-  td { padding: 6px 10px; border-bottom: 1px solid #F1F5F9; }
-
-  /* Collapsible SQL / Tool Trace */
-  .details-box { display: none; margin-top: 10px; padding: 11px 12px; background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; }
-  .details-box.open { display: block; }
-  .details-box h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
-  pre.code {
-    margin: 0 0 8px; padding: 9px 11px; border-radius: 6px; background: #0F172A; color: #E2E8F0;
-    font-family: var(--mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap;
-  }
-  .trace-row { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 12px; }
-
-  .msg-foot {
-    margin-top: 10px; padding-top: 8px; border-top: 1px solid #F1F5F9;
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-    font-size: 12px; color: var(--muted);
-  }
-  .foot-btns { display: flex; gap: 6px; flex-wrap: wrap; }
-  .link-btn {
-    border: none; background: transparent; color: var(--soft); font-size: 12px; font-weight: 600;
-    cursor: pointer; padding: 3px 6px; border-radius: 5px;
-  }
-  .link-btn:hover { background: #F1F5F9; color: var(--text); }
-
-  /* Prompt Bar */
-  .composer { flex: 0 0 auto; padding: 10px 16px 14px; background: var(--bg); border-top: 1px solid var(--border); }
-  .composer-box {
-    max-width: 880px; margin: 0 auto; display: flex; align-items: center; gap: 8px;
-    background: var(--card); border: 1px solid var(--border-strong); border-radius: 999px;
-    padding: 6px 8px 6px 10px;
-  }
-  .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29,78,216,.12); }
-  .mode-sel {
-    border: 1px solid var(--border); background: #F1F5F9; border-radius: 999px;
-    padding: 5px 10px; font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; outline: none;
-  }
-  .prompt-in { flex: 1; border: none; outline: none; font-size: 14px; background: transparent; min-width: 0; }
-  .send-btn {
-    width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--accent); color: #fff;
-    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px;
-  }
-  .send-btn:disabled { background: #CBD5E1; cursor: not-allowed; }
-
-  /* Modal (Connect Oracle DB & Optional API Key) */
+  /* Modals */
   .modal-bg {
-    position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none;
-    align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    position: fixed; inset: 0; background: rgba(15,23,42,0.45); display: none;
+    align-items: center; justify-content: center; padding: 16px; z-index: 70;
   }
   .modal-bg.open { display: flex; }
   .modal {
-    width: 100%; max-width: 460px; background: var(--card); border-radius: 12px;
-    padding: 22px 24px; box-shadow: 0 20px 50px rgba(15,23,42,.22);
+    width: 100%; max-width: 500px; max-height: 90vh; overflow-y: auto;
+    background: var(--card); border-radius: 10px; padding: 20px 22px;
+    box-shadow: 0 20px 50px rgba(15,23,42,0.24);
   }
-  .modal h3 { margin: 0 0 4px; font-size: 17px; }
-  .modal p { margin: 0 0 16px; font-size: 12.5px; color: var(--muted); }
+  .modal h3 { margin: 0 0 6px; font-size: 16px; }
+  .modal p.sub { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); }
+  .tabs-bar { display: flex; gap: 6px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  .tab-btn {
+    padding: 5px 11px; border-radius: 6px; border: 1px solid var(--border); background: #F8FAFC;
+    color: var(--soft); font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
   .field { margin-bottom: 11px; }
   .field label { display: block; font-size: 12px; font-weight: 600; color: var(--soft); margin-bottom: 4px; }
-  .field input {
-    width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong);
-    border-radius: 7px; font-size: 13px; outline: none;
+  .field input, .field select {
+    width: 100%; padding: 7px 10px; border: 1px solid var(--border-strong);
+    border-radius: 6px; font-size: 13px; outline: none; background: #fff; color: var(--text);
   }
-  .field input:focus { border-color: var(--accent); }
-  .modal-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 16px; }
-  .modal-msg { margin-top: 10px; font-size: 12.5px; display: none; padding: 8px 10px; border-radius: 7px; }
-  .modal-msg.err { display: block; background: #FEF2F2; color: var(--danger); border: 1px solid #FECACA; }
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+  .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .modal-msg { margin-top: 10px; padding: 8px 10px; border-radius: 6px; font-size: 12.5px; display: none; }
+  .modal-msg.err { display: block; background: var(--rose-bg); color: var(--rose-fg); border: 1px solid var(--rose-bd); }
   .modal-msg.ok { display: block; background: var(--green-bg); color: var(--green-fg); border: 1px solid var(--green-bd); }
+
+  .db-card {
+    border: 1px solid var(--border-strong); border-radius: 8px; padding: 11px 13px;
+    margin-bottom: 8px; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+  }
+  .db-card:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .db-card.active { border-color: var(--accent); background: var(--accent-soft); }
+
+  .col-check-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+  .col-check {
+    display: flex; align-items: center; gap: 7px; padding: 6px 9px;
+    border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 12.5px;
+  }
 
   .spinner {
     display: inline-block; width: 14px; height: 14px; border: 2px solid #CBD5E1;
     border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty-state { padding: 36px 16px; text-align: center; color: var(--muted); font-size: 13.5px; }
+  .version-tag { font-size: 11.5px; color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="app">
+  <!-- Top Header -->
   <header class="header">
-    <div class="header-left">
-      <div class="title">Local SQL &amp; AI Assistant</div>
-      <span class="model-tag" id="model-tag">qwen3.5:9b</span>
+    <div class="header-start">
+      <div class="brand-title" id="brand-title">اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی</div>
+      <select class="hdr-select" id="table-select" aria-label="Table"></select>
     </div>
-    <div class="header-right">
-      <span class="db-badge" id="db-badge"><span class="dot"></span><span id="db-label">Sample DB</span></span>
-      <button class="btn primary" id="open-db-btn">Connect Oracle DB</button>
-      <button class="btn" id="clear-btn">Clear</button>
+    <div class="header-end">
+      <span class="hdr-pill" id="model-pill"><span class="dot"></span><span id="model-txt">qwen3.5:9b</span></span>
+      <span class="hdr-pill" id="db-pill"><span class="dot"></span><span id="db-txt">Core ERP</span></span>
+      <button class="hdr-btn accent" id="open-db-btn">اتصال دیتابیس</button>
+      <button class="hdr-btn" id="open-chat-btn">دستیار AI</button>
+      <button class="hdr-btn" id="lang-btn" title="Switch Persian RTL / English LTR">EN</button>
     </div>
   </header>
 
-  <main class="chat-scroll" id="chat-scroll">
-    <div class="container" id="chat-container"></div>
-  </main>
+  <!-- Main Interactive Report Container -->
+  <main class="main-wrap">
+    <section class="report-card">
+      <!-- Interactive Report Toolbar -->
+      <div class="ir-toolbar">
+        <div class="ir-search-wrap" id="search-wrap">
+          <form class="ir-search-row" id="search-form">
+            <button type="submit" class="ir-search-btn" id="search-submit-btn" title="Run Search">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+            </button>
+            <input type="text" class="ir-search-input" id="search-input" autocomplete="off"
+              placeholder="با هوش مصنوعی جستجو کنید... مثلاً: آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" />
+            <button type="button" class="ir-clear-btn" id="search-clear-btn" title="Clear">&times;</button>
+          </form>
+          <!-- Search Mode + Column Pills (matching Screenshot 1) -->
+          <div class="ir-pills" id="search-pills"></div>
+        </div>
 
-  <footer class="composer">
-    <form class="composer-box" id="chat-form">
-      <select class="mode-sel" id="mode-sel" aria-label="Mode">
-        <option value="sql">SQL</option>
-        <option value="agent">Agent</option>
-        <option value="chat">Chat</option>
-        <option value="rag">Docs</option>
-      </select>
-      <input class="prompt-in" id="prompt-in" type="text" placeholder="Ask a question about your database..." autocomplete="off" />
-      <button class="send-btn" id="send-btn" type="submit" aria-label="Send">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-      </button>
-    </form>
-  </footer>
+        <div class="ir-controls">
+          <select class="ir-select" id="saved-report-sel" aria-label="Saved Reports"></select>
+
+          <!-- Actions Menu (⋮) -->
+          <div class="menu-wrap">
+            <button type="button" class="icon-btn" id="actions-btn" title="Actions">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/>
+              </svg>
+            </button>
+            <div class="dropdown-menu" id="actions-menu"></div>
+          </div>
+
+          <!-- AI Quick Suggestions Sparkle Button -->
+          <div class="menu-wrap">
+            <button type="button" class="icon-btn" id="ai-suggest-btn" title="AI Prompt Examples">
+              <span class="badge-dot"></span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+                <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"/>
+              </svg>
+            </button>
+            <div class="dropdown-menu" id="ai-suggest-menu" style="min-width: 310px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Report / Chart Tabs + Active Filter Chips -->
+      <div class="ir-subbar">
+        <div class="view-tabs" id="view-tabs"></div>
+        <div class="chips-bar" id="chips-bar"></div>
+      </div>
+
+      <!-- AI Result Banner & Optional SQL Drawer -->
+      <div class="ai-banner" id="ai-banner">
+        <span id="ai-banner-text"></span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" class="btn sm" id="toggle-sql-btn">SQL</button>
+          <button type="button" class="ir-clear-btn" id="close-banner-btn">&times;</button>
+        </div>
+      </div>
+      <pre class="sql-drawer" id="sql-drawer"></pre>
+
+      <!-- Workspace Content: Interactive Report Grid OR Chart Workspace -->
+      <div id="workspace-body"></div>
+
+      <!-- Footer with Pagination -->
+      <div class="ir-footer" id="ir-footer"></div>
+    </section>
+  </main>
 </div>
 
-<!-- Connect Real Oracle Database Modal -->
-<div class="modal-bg" id="db-modal">
-  <form class="modal" id="db-form">
-    <h3>Connect to Oracle Database</h3>
-    <p>Uses Python <code>oracledb</code> thin mode (no Oracle Instant Client required). Works with Oracle 19c, 21c, 23ai/26ai, Express, or Autonomous Database.</p>
-    <div class="field">
-      <label>Username</label>
-      <input id="ora-user" type="text" placeholder="e.g. HR or MOVIESTREAM" required />
-    </div>
-    <div class="field">
-      <label>Password</label>
-      <input id="ora-pass" type="password" placeholder="Database password" required />
-    </div>
-    <div class="field">
-      <label>DSN / Host:Port/Service Name</label>
-      <input id="ora-dsn" type="text" placeholder="e.g. 192.168.1.50:1521/FREEPDB1 or myadb_high" required />
-    </div>
-    <div class="field">
-      <label>Schema Owner (optional — defaults to Username)</label>
-      <input id="ora-schema" type="text" placeholder="Leave blank to use Username" />
-    </div>
-    <div class="field">
-      <label>Wallet Directory (optional — only for mTLS Autonomous DB)</label>
-      <input id="ora-wallet" type="text" placeholder="e.g. C:\oracle\wallet" />
-    </div>
-    <div class="modal-msg" id="db-msg"></div>
-    <div class="modal-actions">
-      <button type="button" class="btn" id="db-disconnect-btn" style="display:none;">Use Sample DB</button>
-      <div style="display:flex;gap:8px;margin-left:auto;">
-        <button type="button" class="btn" id="db-cancel-btn">Cancel</button>
-        <button type="submit" class="btn primary" id="db-connect-btn">Connect</button>
+<!-- Edit Chart Modal (ویرایش نمودار) -->
+<div class="modal-bg" id="chart-modal">
+  <form class="modal" id="chart-form">
+    <h3 id="chart-modal-title">ویرایش نمودار</h3>
+    <p class="sub" id="chart-modal-sub">نوع نمودار، ستون دسته‌بندی، تجمیع و ستون جزئیات اضافی را تنظیم کنید.</p>
+    <div class="field-grid">
+      <div class="field">
+        <label id="lbl-chart-type">نوع نمودار</label>
+        <select id="ec-type">
+          <option value="pie">Pie / دایره‌ای</option>
+          <option value="bar">Bar / میله‌ای</option>
+          <option value="horizontalBar">Horizontal Bar / میله‌ای افقی</option>
+          <option value="line">Line / خطی</option>
+          <option value="doughnut">Doughnut / دونات</option>
+          <option value="polarArea">Polar Area / قطبی</option>
+          <option value="radar">Radar / رادار</option>
+          <option value="scatter">Scatter / پراکندگی</option>
+          <option value="bubble">Bubble / حبابی</option>
+        </select>
       </div>
+      <div class="field">
+        <label id="lbl-chart-agg">تابع تجمیع</label>
+        <select id="ec-agg">
+          <option value="count">COUNT (تعداد)</option>
+          <option value="sum">SUM (مجموع)</option>
+          <option value="avg">AVG (میانگین)</option>
+          <option value="min">MIN (حداقل)</option>
+          <option value="max">MAX (حداکثر)</option>
+          <option value="none">None (مقدار مستقیم)</option>
+        </select>
+      </div>
+    </div>
+    <div class="field-grid">
+      <div class="field">
+        <label id="lbl-chart-label">ستون دسته‌بندی (Label)</label>
+        <select id="ec-label"></select>
+      </div>
+      <div class="field">
+        <label id="lbl-chart-val">ستون مقدار (Value)</label>
+        <select id="ec-value"></select>
+      </div>
+    </div>
+    <div class="field-grid">
+      <div class="field">
+        <label id="lbl-chart-extra">ستون جزئیات اضافی (اختیاری)</label>
+        <select id="ec-extra"></select>
+      </div>
+      <div class="field">
+        <label id="lbl-chart-sort">مرتب‌سازی</label>
+        <select id="ec-sort">
+          <option value="value_desc">Value Desc</option>
+          <option value="value_asc">Value Asc</option>
+          <option value="label_asc">Label Asc</option>
+          <option value="label_desc">Label Desc</option>
+        </select>
+      </div>
+    </div>
+    <div class="field-grid" id="ec-xy-row" style="display:none;">
+      <div class="field">
+        <label>X Column</label>
+        <select id="ec-x"></select>
+      </div>
+      <div class="field">
+        <label>Y Column</label>
+        <select id="ec-y"></select>
+      </div>
+    </div>
+    <div class="field" id="ec-r-row" style="display:none;">
+      <label>Bubble Size Column (R)</label>
+      <select id="ec-r"></select>
+    </div>
+    <div class="field">
+      <label id="lbl-chart-title-in">عنوان نمودار</label>
+      <input type="text" id="ec-title" placeholder="Auto" />
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn" onclick="closeModal('chart-modal')" id="ec-cancel">انصراف</button>
+      <button type="submit" class="btn primary" id="ec-apply">اعمال تغییرات</button>
     </div>
   </form>
 </div>
 
-<!-- Optional API Key Modal (ONLY shown if server was started with API_KEY set) -->
+<!-- Manual Filter Modal -->
+<div class="modal-bg" id="filter-modal">
+  <form class="modal" id="filter-form">
+    <h3 id="fm-title">افزودن فیلتر</h3>
+    <div class="field">
+      <label id="fm-col-lbl">ستون</label>
+      <select id="fm-col"></select>
+    </div>
+    <div class="field">
+      <label id="fm-op-lbl">عملگر</label>
+      <select id="fm-op">
+        <option value="eq">=</option>
+        <option value="neq">!=</option>
+        <option value="contains">Contains / شامل</option>
+        <option value="not_contains">Not Contains / شامل نباشد</option>
+        <option value="starts_with">Starts With / شروع با</option>
+        <option value="is_not_null">Is Not Empty / تهی نباشد</option>
+        <option value="is_null">Is Empty / تهی باشد</option>
+        <option value="gt">&gt;</option>
+        <option value="gte">&gt;=</option>
+        <option value="lt">&lt;</option>
+        <option value="lte">&lt;=</option>
+      </select>
+    </div>
+    <div class="field" id="fm-val-wrap">
+      <label id="fm-val-lbl">مقدار</label>
+      <input type="text" id="fm-val" />
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn" onclick="closeModal('filter-modal')">Cancel</button>
+      <button type="submit" class="btn primary">Apply Filter</button>
+    </div>
+  </form>
+</div>
+
+<!-- Select Columns Modal -->
+<div class="modal-bg" id="cols-modal">
+  <form class="modal" id="cols-form">
+    <h3 id="cm-title">انتخاب ستون‌ها</h3>
+    <div class="col-check-list" id="cm-list"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn" onclick="closeModal('cols-modal')">Cancel</button>
+      <button type="submit" class="btn primary">Apply</button>
+    </div>
+  </form>
+</div>
+
+<!-- Connect Database Modal (Built-in / Real Oracle DB / SQLite .db file) -->
+<div class="modal-bg" id="db-modal">
+  <div class="modal">
+    <h3 id="dbm-title">اتصال و انتخاب پایگاه داده</h3>
+    <p class="sub" id="dbm-sub">به دیتابیس واقعی اوراکل، فایل SQLite یا دیتابیس‌های آماده متصل شوید.</p>
+    <div class="tabs-bar">
+      <button type="button" class="tab-btn active" data-dbtab="builtin">Built-in DBs</button>
+      <button type="button" class="tab-btn" data-dbtab="oracle">Oracle Database</button>
+      <button type="button" class="tab-btn" data-dbtab="sqlite">SQLite File (.db)</button>
+    </div>
+
+    <div id="dbtab-builtin"></div>
+
+    <form id="dbtab-oracle" style="display:none;">
+      <div class="field"><label>Username</label><input id="ora-user" type="text" placeholder="e.g. HR or CORE_APP" required /></div>
+      <div class="field"><label>Password</label><input id="ora-pass" type="password" required /></div>
+      <div class="field"><label>DSN (Host:Port/Service)</label><input id="ora-dsn" type="text" placeholder="192.168.1.50:1521/FREEPDB1" required /></div>
+      <div class="field"><label>Schema Owner (optional)</label><input id="ora-schema" type="text" placeholder="Defaults to Username" /></div>
+      <div class="field"><label>Wallet Directory (optional, mTLS ADB)</label><input id="ora-wallet" type="text" placeholder="C:\oracle\wallet" /></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="closeModal('db-modal')">Cancel</button>
+        <button type="submit" class="btn primary" id="ora-submit-btn">Connect Oracle</button>
+      </div>
+    </form>
+
+    <form id="dbtab-sqlite" style="display:none;">
+      <div class="field"><label>SQLite File Path on Server</label><input id="sq-path" type="text" placeholder="/path/to/Chinook.db or C:\data\northwind.db" required /></div>
+      <div class="field"><label>Display Label (optional)</label><input id="sq-label" type="text" placeholder="e.g. Chinook Music Store" /></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="closeModal('db-modal')">Cancel</button>
+        <button type="submit" class="btn primary" id="sq-submit-btn">Attach SQLite DB</button>
+      </div>
+    </form>
+
+    <div class="modal-msg" id="db-msg"></div>
+  </div>
+</div>
+
+<!-- Optional API Key Modal (ONLY shown if server enforces API_KEY) -->
 <div class="modal-bg" id="key-modal">
   <form class="modal" id="key-form">
     <h3>API Key Required</h3>
-    <p>This server was started with an <code>API_KEY</code>. Enter it below to continue.</p>
-    <div class="field">
-      <label>Bearer API Key</label>
-      <input id="key-input" type="password" placeholder="Enter API key" required />
-    </div>
+    <p class="sub">This server was started with an <code>API_KEY</code>. Enter it to continue.</p>
+    <div class="field"><label>Bearer API Key</label><input id="key-input" type="password" required /></div>
     <div class="modal-msg" id="key-msg"></div>
-    <div class="modal-actions">
-      <button type="submit" class="btn primary" style="margin-left:auto;">Continue</button>
-    </div>
+    <div class="modal-actions"><button type="submit" class="btn primary">Continue</button></div>
   </form>
 </div>
 
+<!-- Slide-over AI Chat / Agent / Docs Drawer -->
+<div class="drawer-bg" id="chat-drawer-bg" onclick="toggleChatDrawer(false)"></div>
+<aside class="drawer" id="chat-drawer" style="display:none;">
+  <div class="drawer-hdr">
+    <strong id="drawer-title">دستیار هوشمند SQL / Agent / Docs</strong>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <select class="ir-select" id="chat-mode-sel" style="height:30px;min-width:92px;font-size:12px;">
+        <option value="sql">SQL</option>
+        <option value="agent">Agent</option>
+        <option value="rag">Docs</option>
+        <option value="chat">Chat</option>
+      </select>
+      <button type="button" class="btn sm" onclick="state.chatMessages=[];renderChat();">Clear</button>
+      <button type="button" class="ir-clear-btn" onclick="toggleChatDrawer(false)">&times;</button>
+    </div>
+  </div>
+  <div class="drawer-body" id="chat-body"></div>
+  <form class="drawer-foot" id="chat-form">
+    <input type="text" class="ir-search-input" id="chat-input" style="border:1px solid var(--border-strong);border-radius:6px;padding:7px 10px;" placeholder="Ask SQL, Agent, or Docs..." />
+    <button type="submit" class="btn primary" id="chat-send-btn">Send</button>
+  </form>
+</aside>
+
 <script>
-const PALETTE = ['#2563EB', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#06B6D4', '#EC4899', '#84CC16'];
+const PALETTE = ['#246273', '#5F5347', '#2563EB', '#D97706', '#059669', '#7C3AED', '#DC2626', '#0891B2', '#DB2777'];
+
+const I18N = {
+  fa: {
+    brand: 'اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی',
+    connectDb: 'اتصال دیتابیس',
+    aiChat: 'دستیار AI',
+    langToggle: 'EN',
+    searchPlaceholderAI: 'با هوش مصنوعی جستجو کنید... مثلاً: آنهایی که نام فارسی دارند را بصورت لیست نمایش بده',
+    searchPlaceholderRow: 'جستجو در ردیف‌های گزارش...',
+    searchWithAI: 'Search with AI',
+    rowSearch: 'Row Search',
+    primaryReport: '۱. گزارش اصلی',
+    reportTab: 'گزارش',
+    chartTab: 'نمودار',
+    newChart: '+ نمودار',
+    editChart: 'ویرایش نمودار',
+    addFilter: 'افزودن فیلتر',
+    selectCols: 'انتخاب ستون‌ها',
+    saveReport: 'ذخیره گزارش جاری...',
+    deleteReport: 'حذف گزارش انتخاب‌شده',
+    showSql: 'نمایش / مخفی کردن SQL',
+    exportCsv: 'خروجی CSV',
+    exportJson: 'خروجی JSON',
+    resetReport: 'بازنشانی گزارش',
+    actionsHdr: 'عملیات گزارش',
+    aiExamplesHdr: 'دستورات نمونه هوش مصنوعی',
+    noRows: 'هیچ ردیفی با فیلترهای فعلی یافت نشد.',
+    prev: 'قبلی',
+    next: 'بعدی',
+    rowsPerPage: 'تعداد در صفحه:',
+    version: 'نسخه ۲.۰ · Qwen3.5-9B',
+    runningAI: 'در حال پردازش با هوش مصنوعی...',
+    breakdownHdr: 'جدول جزئیات نمودار',
+    totalLbl: 'مجموع',
+    extraColNone: '— بدون ستون اضافی —',
+    countOpt: '* (تعداد ردیف‌ها)',
+  },
+  en: {
+    brand: 'AI Interactive Report System',
+    connectDb: 'Connect DB',
+    aiChat: 'AI Chat',
+    langToggle: 'فارسی',
+    searchPlaceholderAI: 'Search with AI... e.g. Show completed orders as a pie chart by region',
+    searchPlaceholderRow: 'Search rows in report...',
+    searchWithAI: 'Search with AI',
+    rowSearch: 'Row Search',
+    primaryReport: '1. Primary Report',
+    reportTab: 'Report',
+    chartTab: 'Chart',
+    newChart: '+ Chart',
+    editChart: 'Edit Chart',
+    addFilter: 'Add Filter',
+    selectCols: 'Select Columns',
+    saveReport: 'Save Current Report...',
+    deleteReport: 'Delete Selected Report',
+    showSql: 'Toggle Generated SQL',
+    exportCsv: 'Export CSV',
+    exportJson: 'Export JSON',
+    resetReport: 'Reset Report',
+    actionsHdr: 'Report Actions',
+    aiExamplesHdr: 'AI Quick Commands',
+    noRows: 'No rows match the active filters.',
+    prev: 'Prev',
+    next: 'Next',
+    rowsPerPage: 'Rows:',
+    version: 'v2.0 · Qwen3.5-9B',
+    runningAI: 'Running Search with AI...',
+    breakdownHdr: 'Chart Breakdown',
+    totalLbl: 'Total',
+    extraColNone: '— None —',
+    countOpt: '* (Row Count)',
+  }
+};
 
 let state = {
   apiKey: sessionStorage.getItem('local_llm_key') || '',
+  lang: 'fa',
   meta: null,
-  messages: [],
-  busy: false
+  table: '',
+  searchMode: 'ai',   // 'ai' | 'row' | 'col:<COL_NAME>'
+  searchText: '',
+  view: 'report',     // 'report' | 'chart'
+  filters: [],
+  sortBy: '',
+  sortDir: 'asc',
+  visibleColumns: [],
+  page: 1,
+  pageSize: 15,
+  chartConfig: null,
+  chartHeight: 370,
+  customSql: '',
+  lastResult: null,
+  aiBanner: null,     // { text, isError }
+  showSql: false,
+  busy: false,
+  savedReportId: '__primary__',
+  chatMessages: [],
+  chatBusy: false,
 };
+
+function t(k) { return (I18N[state.lang] || I18N.en)[k] || k; }
+function colLabel(c) { return state.lang === 'fa' ? (c.label_fa || c.label_en || c.name) : (c.label_en || c.name); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 
 async function apiFetch(path, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
@@ -286,165 +757,754 @@ async function apiFetch(path, opts = {}) {
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
-    document.getElementById('key-modal').classList.add('open');
+    openModal('key-modal');
     throw new Error('API key required');
   }
   if (!res.ok) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + res.status));
   return data;
 }
 
-async function loadMeta() {
+function setLang(lang) {
+  state.lang = lang === 'fa' ? 'fa' : 'en';
+  document.documentElement.lang = state.lang;
+  document.documentElement.dir = state.lang === 'fa' ? 'rtl' : 'ltr';
+  updateStaticLabels();
+  renderAll();
+}
+
+function updateStaticLabels() {
+  document.getElementById('brand-title').textContent = t('brand');
+  document.getElementById('open-db-btn').textContent = t('connectDb');
+  document.getElementById('open-chat-btn').textContent = t('aiChat');
+  document.getElementById('lang-btn').textContent = t('langToggle');
+  document.getElementById('search-input').placeholder = state.searchMode === 'ai' ? t('searchPlaceholderAI') : t('searchPlaceholderRow');
+}
+
+function getActiveTableMeta() {
+  const tables = (state.meta && state.meta.database && state.meta.database.tables) || [];
+  return tables.find(tb => tb.name === state.table) || tables[0] || null;
+}
+
+/* ---------------- SAVED REPORTS (localStorage per DB + Table) ---------------- */
+function savedReportsKey() {
+  const dbId = (state.meta && state.meta.database && state.meta.database.db_id) || 'db';
+  return `ir_saved_${dbId}_${state.table}`;
+}
+function loadSavedReports() {
+  try { return JSON.parse(localStorage.getItem(savedReportsKey()) || '[]'); } catch { return []; }
+}
+function persistSavedReports(list) {
+  try { localStorage.setItem(savedReportsKey(), JSON.stringify(list)); } catch {}
+}
+function renderSavedReportsDropdown() {
+  const sel = document.getElementById('saved-report-sel');
+  const saved = loadSavedReports();
+  let html = `<option value="__primary__">${esc(t('primaryReport'))}</option>`;
+  saved.forEach((r, idx) => {
+    html += `<option value="${esc(r.id)}" ${state.savedReportId === r.id ? 'selected' : ''}>${idx + 2}. ${esc(r.name)}</option>`;
+  });
+  sel.innerHTML = html;
+  sel.value = state.savedReportId;
+}
+
+/* ---------------- BOOT & QUERY ---------------- */
+async function loadMeta(autoSetLang = false) {
   const meta = await apiFetch('/api/ui/meta');
   state.meta = meta;
   const g = meta.gpu || {};
-  const gpuTxt = g.vram_total_mb ? ` · ${g.name}` : '';
-  document.getElementById('model-tag').textContent = `${meta.model}${gpuTxt}`;
+  document.getElementById('model-txt').textContent = g.vram_total_mb ? `${meta.model} · ${g.name}` : meta.model;
 
   const db = meta.database || {};
-  const badge = document.getElementById('db-badge');
-  const label = document.getElementById('db-label');
-  const discBtn = document.getElementById('db-disconnect-btn');
-  if (db.db_type === 'oracle') {
-    badge.classList.add('oracle');
-    label.textContent = `Oracle: ${db.owner} (${(db.tables || []).length} tables)`;
-    discBtn.style.display = 'inline-block';
-  } else {
-    badge.classList.remove('oracle');
-    label.textContent = `Sample DB (${(db.tables || []).length} tables)`;
-    discBtn.style.display = 'none';
+  const dbPill = document.getElementById('db-pill');
+  dbPill.classList.toggle('oracle', db.db_type === 'oracle');
+  document.getElementById('db-txt').textContent = state.lang === 'fa' ? (db.label_fa || db.label) : db.label;
+
+  if (autoSetLang && db.default_lang) {
+    state.lang = db.default_lang;
+    document.documentElement.lang = state.lang;
+    document.documentElement.dir = state.lang === 'fa' ? 'rtl' : 'ltr';
+    updateStaticLabels();
   }
-  render();
+
+  const tables = db.tables || [];
+  const tsel = document.getElementById('table-select');
+  tsel.innerHTML = tables.map(tb => `<option value="${esc(tb.name)}">${esc(tb.name)}${tb.rows != null ? ` (${tb.rows})` : ''}</option>`).join('');
+
+  if (!state.table || !tables.some(tb => tb.name === state.table)) {
+    state.table = db.default_table || (tables[0] && tables[0].name) || '';
+  }
+  tsel.value = state.table;
+  renderBuiltinDbCards();
+  await resetReport(false);
 }
 
-function getStarterPrompts() {
+async function resetReport(clearSearch = true) {
+  const tmeta = getActiveTableMeta();
+  state.filters = [];
+  state.sortBy = '';
+  state.sortDir = 'asc';
+  state.page = 1;
+  state.view = 'report';
+  state.chartConfig = null;
+  state.customSql = '';
+  state.savedReportId = '__primary__';
+  state.aiBanner = null;
+  state.visibleColumns = tmeta ? tmeta.column_meta.map(c => c.name) : [];
+  if (clearSearch) {
+    state.searchText = '';
+    document.getElementById('search-input').value = '';
+  }
+  await fetchReport();
+}
+
+async function fetchReport() {
+  if (!state.table) return;
+  const rowSearch = (state.searchMode !== 'ai' && state.searchText.trim())
+    ? { column: state.searchMode.startsWith('col:') ? state.searchMode.slice(4) : '', query: state.searchText.trim() }
+    : null;
+
+  const res = await apiFetch('/api/ui/report/query', {
+    method: 'POST',
+    body: JSON.stringify({
+      table: state.table,
+      lang: state.lang,
+      filters: state.filters,
+      row_search: rowSearch,
+      sort_by: state.sortBy,
+      sort_dir: state.sortDir,
+      visible_columns: state.visibleColumns,
+      page: state.page,
+      page_size: state.pageSize,
+      chart_config: state.chartConfig,
+      custom_sql: state.customSql,
+    })
+  });
+  state.lastResult = res;
+  state.filters = res.filters || [];
+  if (!state.visibleColumns.length && res.visible_columns) state.visibleColumns = res.visible_columns;
+  renderAll();
+}
+
+async function runAISearch(promptText) {
+  const q = (promptText ?? document.getElementById('search-input').value).trim();
+  if (!q || state.busy) return;
+  state.searchText = q;
+  document.getElementById('search-input').value = q;
+  state.busy = true;
+  state.aiBanner = { text: t('runningAI'), isError: false, loading: true };
+  renderBanner();
+
+  try {
+    const res = await apiFetch('/api/ui/report/ai_search', {
+      method: 'POST',
+      body: JSON.stringify({
+        table: state.table,
+        lang: state.lang,
+        prompt: q,
+        view: state.view,
+        filters: state.filters,
+        sort_by: state.sortBy,
+        sort_dir: state.sortDir,
+        visible_columns: state.visibleColumns,
+        page_size: state.pageSize,
+        chart_config: state.chartConfig,
+      })
+    });
+    state.lastResult = res;
+    state.filters = res.filters || [];
+    state.sortBy = res.sort_by || '';
+    state.sortDir = res.sort_dir || 'asc';
+    state.page = res.page || 1;
+    state.customSql = res.custom_sql || '';
+    if (res.visible_columns && res.visible_columns.length) state.visibleColumns = res.visible_columns;
+    if (res.chart_config) state.chartConfig = res.chart_config;
+    state.view = res.view || 'report';
+    state.aiBanner = {
+      text: `${res.ai_answer || (state.lang === 'fa' ? 'گزارش با هوش مصنوعی به‌روزرسانی شد.' : 'Report updated with AI.')} (${res.ai_latency_s}s)`,
+      isError: false,
+    };
+  } catch (ex) {
+    state.aiBanner = { text: 'AI Error: ' + ex.message, isError: true };
+  } finally {
+    state.busy = false;
+    renderAll();
+  }
+}
+
+/* ---------------- RENDERING ---------------- */
+function renderAll() {
+  updateStaticLabels();
   const db = state.meta && state.meta.database;
-  if (db && db.db_type === 'oracle' && db.tables && db.tables.length) {
-    const t0 = db.tables[0].name;
-    const t1 = db.tables.length > 1 ? db.tables[1].name : t0;
-    return [
-      { mode: 'sql', tag: 'Oracle SQL', text: `Show the first 10 rows of ${t0}` },
-      { mode: 'sql', tag: 'Count + Chart', text: `Count rows grouped by the first category column in ${t0} as a bar chart` },
-      { mode: 'agent', tag: 'Agent Inspect', text: `Inspect tables ${t0} and ${t1} and summarize key statistics` },
-      { mode: 'chat', tag: 'Chat', text: `List my connected Oracle tables and suggest useful analytical queries` }
-    ];
-  }
-  return [
-    { mode: 'sql', tag: 'SQL + Bar Chart', text: 'Show total sales by genre as a bar chart' },
-    { mode: 'sql', tag: 'SQL + Bubble Chart', text: 'Show a bubble chart of stream count, total sales, and average movie year by genre' },
-    { mode: 'agent', tag: 'Agent + Radar', text: 'Check the date range of streams and show total sales by genre as a radar chart' },
-    { mode: 'sql', tag: 'Multi-Table Join', text: 'What are total streams and sales by movie for Tom Hanks movies?' }
-  ];
+  if (db) document.getElementById('db-txt').textContent = state.lang === 'fa' ? (db.label_fa || db.label) : db.label;
+  renderSearchPills();
+  renderSavedReportsDropdown();
+  renderActionsMenu();
+  renderAiSuggestions();
+  renderViewTabs();
+  renderChipsBar();
+  renderBanner();
+  renderWorkspace();
+  renderFooter();
 }
 
-function render() {
-  const box = document.getElementById('chat-container');
-  if (!state.messages.length) {
-    const db = state.meta && state.meta.database;
-    const tblNames = db && db.tables ? db.tables.slice(0, 8).map(t => t.name).join(', ') : '';
-    box.innerHTML = `
-      <div class="empty">
-        <h2>Ask Your Database in Plain English</h2>
-        <p>${db && db.db_type === 'oracle'
-          ? `Connected to Oracle schema <strong>${esc(db.owner)}</strong> (${db.tables.length} tables: ${esc(tblNames)}${db.tables.length > 8 ? '…' : ''})`
-          : `Running on built-in MovieStream Sample DB (${esc(tblNames)}). Click <strong>Connect Oracle DB</strong> above anytime to query your real Oracle database.`
-        }</p>
-        <div class="chips">
-          ${getStarterPrompts().map(p => `
-            <div class="chip" onclick="runPrompt('${p.mode}', ${JSON.stringify(p.text).replace(/"/g, '&quot;')})">
-              <small>${esc(p.tag)}</small>
-              <span>${esc(p.text)}</span>
-            </div>
-          `).join('')}
-        </div>
-      </div>`;
+function renderSearchPills() {
+  const tmeta = getActiveTableMeta();
+  const cols = (tmeta && tmeta.column_meta) || [];
+  let html = `
+    <button type="button" class="ir-pill ai-pill ${state.searchMode === 'ai' ? 'active' : ''}" onclick="setSearchMode('ai')">${esc(t('searchWithAI'))}</button>
+    <button type="button" class="ir-pill ${state.searchMode === 'row' ? 'active' : ''}" onclick="setSearchMode('row')">${esc(t('rowSearch'))}</button>
+  `;
+  cols.slice(0, 10).forEach(c => {
+    const modeId = 'col:' + c.name;
+    html += `<button type="button" class="ir-pill ${state.searchMode === modeId ? 'active' : ''}" onclick="setSearchMode('${esc(modeId)}')">${esc(colLabel(c))}</button>`;
+  });
+  document.getElementById('search-pills').innerHTML = html;
+}
+
+function setSearchMode(mode) {
+  state.searchMode = mode;
+  updateStaticLabels();
+  renderSearchPills();
+  document.getElementById('search-input').focus();
+  if (mode !== 'ai' && state.searchText.trim()) {
+    state.page = 1;
+    fetchReport();
+  }
+}
+
+function renderViewTabs() {
+  const hasChart = !!(state.chartConfig && state.chartConfig.enabled);
+  let html = `
+    <button type="button" class="view-tab ${state.view === 'report' ? 'active' : ''}" onclick="switchView('report')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+      ${esc(t('reportTab'))}
+    </button>
+  `;
+  if (hasChart) {
+    html += `
+      <span class="view-tab ${state.view === 'chart' ? 'active' : ''}" onclick="switchView('chart')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        ${esc(t('chartTab'))}
+        <button type="button" class="tab-close" onclick="event.stopPropagation();closeChartTab();" title="Close Chart">&times;</button>
+      </span>
+    `;
+  } else {
+    html += `<button type="button" class="view-tab" onclick="openEditChartModal()">${esc(t('newChart'))}</button>`;
+  }
+  document.getElementById('view-tabs').innerHTML = html;
+}
+
+function renderChipsBar() {
+  const parts = [];
+  if (state.filters.length || (state.searchMode !== 'ai' && state.searchText.trim()) || state.customSql) {
+    parts.push(`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>`);
+  }
+  state.filters.forEach((f, idx) => {
+    parts.push(`
+      <span class="filter-chip ${f.enabled === false ? 'disabled' : ''}">
+        <input type="checkbox" ${f.enabled !== false ? 'checked' : ''} onchange="toggleFilter(${idx})" />
+        <span>${esc(f.label)}</span>
+        <button type="button" class="chip-x" onclick="removeFilter(${idx})">&times;</button>
+      </span>
+    `);
+  });
+  if (state.searchMode !== 'ai' && state.searchText.trim()) {
+    const scope = state.searchMode.startsWith('col:') ? state.searchMode.slice(4) : t('rowSearch');
+    parts.push(`
+      <span class="filter-chip">
+        <span>${esc(scope)}: "${esc(state.searchText.trim())}"</span>
+        <button type="button" class="chip-x" onclick="clearRowSearch()">&times;</button>
+      </span>
+    `);
+  }
+  if (state.customSql) {
+    parts.push(`
+      <span class="filter-chip sql-chip">
+        <span>Custom SQL</span>
+        <button type="button" class="chip-x" onclick="clearCustomSql()">&times;</button>
+      </span>
+    `);
+  }
+  document.getElementById('chips-bar').innerHTML = parts.join('');
+}
+
+function renderBanner() {
+  const el = document.getElementById('ai-banner');
+  const txt = document.getElementById('ai-banner-text');
+  const sqlEl = document.getElementById('sql-drawer');
+  if (!state.aiBanner) {
+    el.className = 'ai-banner';
+  } else {
+    el.className = 'ai-banner show' + (state.aiBanner.isError ? ' error' : '');
+    txt.innerHTML = (state.aiBanner.loading ? '<span class="spinner" style="margin-inline-end:8px;vertical-align:middle;"></span>' : '') + esc(state.aiBanner.text);
+  }
+  const sqlText = [state.lastResult && state.lastResult.sql, state.lastResult && state.lastResult.chart_sql].filter(Boolean).join('\n\n-- Chart SQL:\n');
+  sqlEl.textContent = sqlText || '-- No SQL executed yet';
+  sqlEl.classList.toggle('open', state.showSql && !!sqlText);
+}
+
+function renderWorkspace() {
+  const body = document.getElementById('workspace-body');
+  const res = state.lastResult;
+  if (!res) {
+    body.innerHTML = `<div class="empty-state"><span class="spinner"></span></div>`;
     return;
   }
 
-  box.innerHTML = state.messages.map((m, idx) => {
-    if (m.role === 'user') return `<div class="msg-user">${esc(m.content)}</div>`;
-    if (m.loading) return `<div class="msg-ai"><span class="spinner"></span> <span style="margin-left:8px;color:var(--muted)">Running ${esc(m.mode.toUpperCase())}...</span></div>`;
-
-    const cid = `c_${idx}`;
-    const hasDetails = !!(m.sql || (m.tool_trace && m.tool_trace.length) || (m.sources && m.sources.length));
-    const hasRows = Array.isArray(m.rows) && m.rows.length > 0;
-
-    let detailsHtml = '';
-    if (m.sql) detailsHtml += `<h4>SQL Query</h4><pre class="code">${esc(m.sql)}</pre>`;
-    if (m.tool_trace && m.tool_trace.length) {
-      detailsHtml += `<h4>Agent Steps</h4>` + m.tool_trace.map(t => `
-        <div class="trace-row"><strong>Step ${t.step}: ${esc(t.tool)}</strong> (${t.latency_s}s)<br>
-        <span style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">${esc(JSON.stringify(t.args))}</span></div>
-      `).join('');
-    }
-    if (m.sources && m.sources.length) {
-      detailsHtml += `<h4>Retrieved Docs</h4>` + m.sources.map(s => `
-        <div class="trace-row"><strong>${esc(s.title)}</strong> (${esc(s.source)})<br>${esc(s.text)}</div>
-      `).join('');
-    }
-
-    return `
-      <div class="msg-ai">
-        <div class="msg-answer">${formatMd(m.content || '')}</div>
-        ${m.sql_error ? `<div class="msg-err">${esc(m.sql_error)}</div>` : ''}
-        ${m.chart ? `
-          <div class="chart-card">
-            <div class="chart-bar">
-              <div class="chart-title">${esc(m.chart.title)}</div>
-              <div class="chart-ctrls">
-                <select class="mini" onchange="setChartType(${idx}, this.value)">
-                  ${[
-                    ['bar', 'Bar'], ['horizontalBar', 'Horizontal Bar'], ['line', 'Line'],
-                    ['pie', 'Pie'], ['doughnut', 'Doughnut'], ['polarArea', 'Polar Area'],
-                    ['radar', 'Radar'], ['scatter', 'Scatter'], ['bubble', 'Bubble']
-                  ].map(([v, l]) => `<option value="${v}" ${(m.chart.type === v || (v === 'doughnut' && m.chart.type === 'donut')) ? 'selected' : ''}>${l}</option>`).join('')}
-                </select>
-                <button class="mini" onclick="resizeChart(${idx}, -60)">-</button>
-                <button class="mini" onclick="resizeChart(${idx}, 60)">+</button>
-                <button class="mini" onclick="exportPng('${cid}', '${esc(m.chart.title)}')">PNG</button>
-                <button class="mini" onclick="exportJson(${idx})">JSON</button>
-              </div>
-            </div>
-            <div class="chart-body"><canvas id="${cid}" height="${m.chartHeight || 300}"></canvas></div>
-          </div>` : ''}
-        ${hasRows ? `<div class="tbl-wrap">${renderTable(m.rows)}</div>` : ''}
-        ${hasDetails ? `<div class="details-box ${m.showDetails ? 'open' : ''}">${detailsHtml}</div>` : ''}
-        <div class="msg-foot">
-          <div class="foot-btns">
-            ${hasDetails ? `<button class="link-btn" onclick="toggleDetails(${idx})">${m.showDetails ? 'Hide SQL / Steps' : 'Show SQL / Steps'}</button>` : ''}
-            ${hasRows ? `<button class="link-btn" onclick="exportCsv(${idx})">Export CSV</button>` : ''}
-            <button class="link-btn" onclick="navigator.clipboard.writeText(state.messages[${idx}].content || '')">Copy</button>
+  if (state.view === 'chart' && res.chart) {
+    const ch = res.chart;
+    const hasExtra = Array.isArray(ch.extra_values) && ch.extra_values.some(Boolean);
+    body.innerHTML = `
+      <div class="chart-view">
+        <div class="chart-topbar">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn" onclick="openEditChartModal()">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="vertical-align:-2px;margin-inline-end:4px;"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              ${esc(t('editChart'))}
+            </button>
+            <span class="chart-title-txt">${esc(ch.title)}</span>
           </div>
-          <span>${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</span>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <select class="ir-select" style="height:32px;min-width:130px;" onchange="quickSwitchChartType(this.value)">
+              ${[
+                ['pie', 'Pie / دایره‌ای'], ['bar', 'Bar / میله‌ای'], ['horizontalBar', 'Horizontal Bar'],
+                ['line', 'Line / خطی'], ['doughnut', 'Doughnut / دونات'], ['polarArea', 'Polar Area'],
+                ['radar', 'Radar'], ['scatter', 'Scatter'], ['bubble', 'Bubble']
+              ].map(([v, l]) => `<option value="${v}" ${ch.type === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select>
+            <button type="button" class="btn sm" onclick="resizeChart(-50)">-</button>
+            <button type="button" class="btn sm" onclick="resizeChart(50)">+</button>
+            <button type="button" class="btn sm" onclick="exportChartPng()">PNG</button>
+            <button type="button" class="btn sm" onclick="exportJson()">JSON</button>
+          </div>
         </div>
-      </div>`;
-  }).join('');
+        <div class="chart-canvas-wrap">
+          <canvas id="report-chart-canvas" height="${state.chartHeight}"></canvas>
+        </div>
+        <div class="chart-breakdown">
+          <div class="chart-breakdown-hdr">${esc(t('breakdownHdr'))}</div>
+          <div class="grid-wrap">
+            <table class="ir-table">
+              <thead>
+                <tr>
+                  <th>${esc(ch.x_key || ch.label_key)}</th>
+                  <th>${esc(ch.y_key || ch.value_key)}</th>
+                  ${hasExtra ? `<th>${esc(ch.extra_label || ch.extra_column)}</th>` : ''}
+                </tr>
+              </thead>
+              <tbody>
+                ${ch.labels.map((lbl, i) => `
+                  <tr>
+                    <td><strong>${esc(lbl)}</strong></td>
+                    <td>${esc(ch.values[i])}</td>
+                    ${hasExtra ? `<td>${esc(ch.extra_values[i] || '—')}</td>` : ''}
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+    drawChart('report-chart-canvas', ch, state.chartHeight);
+    return;
+  }
 
-  state.messages.forEach((m, idx) => {
-    if (m.role === 'assistant' && m.chart) drawChart(`c_${idx}`, m.chart, m.chartHeight || 300);
-  });
+  // Interactive Report Grid View
+  const allCols = res.columns || [];
+  const visSet = new Set(state.visibleColumns.length ? state.visibleColumns : allCols.map(c => c.name));
+  const cols = allCols.filter(c => visSet.has(c.name));
+  const rows = res.rows || [];
 
-  const sc = document.getElementById('chat-scroll');
-  sc.scrollTop = sc.scrollHeight;
+  if (!rows.length) {
+    body.innerHTML = `<div class="empty-state">${esc(t('noRows'))}</div>`;
+    return;
+  }
+
+  body.innerHTML = `
+    <div class="grid-wrap">
+      <table class="ir-table">
+        <thead>
+          <tr>
+            ${cols.map(c => {
+              const arrow = state.sortBy === c.name ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+              return `<th onclick="sortByColumn('${esc(c.name)}')">${esc(colLabel(c))}${arrow}</th>`;
+            }).join('')}
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              ${cols.map(c => `<td>${formatCell(c.name, r[c.name])}</td>`).join('')}
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
 }
 
-/* ---------------- ALL 9 PURE CANVAS CHARTS ---------------- */
+function formatCell(colName, val) {
+  if (val === null || val === undefined || String(val).trim() === '') return '<span class="null-cell">—</span>';
+  const s = String(val);
+  if (/status/i.test(colName)) {
+    if (/^(فعال|active|completed|تکمیل شده|shipped)$/i.test(s)) return `<span class="status-badge status-ok">${esc(s)}</span>`;
+    if (/^(غیرفعال|inactive|cancelled|متوقف)$/i.test(s)) return `<span class="status-badge status-off">${esc(s)}</span>`;
+    return `<span class="status-badge status-warn">${esc(s)}</span>`;
+  }
+  return esc(s);
+}
+
+function renderFooter() {
+  const res = state.lastResult;
+  const el = document.getElementById('ir-footer');
+  if (!res) { el.innerHTML = ''; return; }
+  const rangeTxt = res.total_rows ? `${res.start_row} - ${res.end_row} (${res.total_rows})` : '0';
+  el.innerHTML = `
+    <div class="pager-btns">
+      <span>${esc(rangeTxt)}</span>
+      <button type="button" class="btn sm" onclick="goPage(${(res.page || 1) - 1})" ${(res.page || 1) <= 1 ? 'disabled' : ''}>${esc(t('prev'))}</button>
+      <button type="button" class="btn sm" onclick="goPage(${(res.page || 1) + 1})" ${(res.page || 1) >= (res.total_pages || 1) ? 'disabled' : ''}>${esc(t('next'))}</button>
+      <label style="display:inline-flex;align-items:center;gap:5px;margin-inline-start:8px;">
+        <span>${esc(t('rowsPerPage'))}</span>
+        <select class="ir-select" style="height:28px;min-width:64px;font-size:12px;" onchange="changePageSize(this.value)">
+          ${[10, 15, 25, 50, 100].map(n => `<option value="${n}" ${state.pageSize === n ? 'selected' : ''}>${n}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    <span class="version-tag">${esc(t('version'))}</span>
+  `;
+}
+
+function renderActionsMenu() {
+  const hasSavedCustom = state.savedReportId !== '__primary__';
+  document.getElementById('actions-menu').innerHTML = `
+    <div class="dropdown-hdr">${esc(t('actionsHdr'))}</div>
+    <button type="button" class="dropdown-item" onclick="closeMenus();openFilterModal();">${esc(t('addFilter'))}</button>
+    <button type="button" class="dropdown-item" onclick="closeMenus();openColsModal();">${esc(t('selectCols'))}</button>
+    <button type="button" class="dropdown-item" onclick="closeMenus();openEditChartModal();">${esc(t('editChart'))}</button>
+    <div class="dropdown-sep"></div>
+    <button type="button" class="dropdown-item" onclick="closeMenus();saveCurrentReportPrompt();">${esc(t('saveReport'))}</button>
+    ${hasSavedCustom ? `<button type="button" class="dropdown-item" style="color:var(--rose-fg);" onclick="closeMenus();deleteSelectedReport();">${esc(t('deleteReport'))}</button>` : ''}
+    <div class="dropdown-sep"></div>
+    <button type="button" class="dropdown-item" onclick="closeMenus();toggleSql();">${esc(t('showSql'))}</button>
+    <button type="button" class="dropdown-item" onclick="closeMenus();exportCsv();">${esc(t('exportCsv'))}</button>
+    <button type="button" class="dropdown-item" onclick="closeMenus();exportJson();">${esc(t('exportJson'))}</button>
+    <div class="dropdown-sep"></div>
+    <button type="button" class="dropdown-item" style="color:var(--rose-fg);" onclick="closeMenus();resetReport();">${esc(t('resetReport'))}</button>
+  `;
+}
+
+function renderAiSuggestions() {
+  const dbId = (state.meta && state.meta.database && state.meta.database.db_id) || '';
+  let prompts = [];
+  if (dbId === 'core_app_fa' && state.table === 'SYSTEM_PAGES') {
+    prompts = [
+      'آنهایی که نام فارسی دارند را بصورت لیست نمایش بده',
+      'بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده',
+      'نمودار میله ای هم',
+      'فقط صفحات فعال با بازدید بالای ۵۰۰ را نشان بده',
+      'همه فیلترها را پاک کن'
+    ];
+  } else if (dbId === 'core_app_fa' && state.table === 'PRODUCTION_ORDERS') {
+    prompts = [
+      'سفارشات فعال را بصورت لیست نمایش بده',
+      'مجموع مبلغ کل بر اساس نوع ماشین را بصورت نمودار میله ای نمایش بده',
+      'نمودار دایره ای تعداد سفارش بر اساس وضعیت',
+      'سفارشات با متراژ بیشتر از ۵۰۰'
+    ];
+  } else if (dbId === 'enterprise_erp') {
+    prompts = [
+      'Show completed orders as a pie chart of total sales by region',
+      'Switch to bar chart',
+      'Filter orders where total sales > 50000 sorted descending',
+      'Show bubble chart of quantity, unit price, and total sales by category'
+    ];
+  } else {
+    prompts = [
+      `Show a pie chart of row count grouped by the first category column in ${state.table}`,
+      'Switch to bar chart',
+      'Show top 10 rows sorted descending',
+      'Clear all filters'
+    ];
+  }
+  document.getElementById('ai-suggest-menu').innerHTML = `
+    <div class="dropdown-hdr">${esc(t('aiExamplesHdr'))}</div>
+    ${prompts.map(p => `<button type="button" class="dropdown-item" onclick="closeMenus();setSearchMode('ai');runAISearch(${JSON.stringify(p).replace(/"/g, '&quot;')});">${esc(p)}</button>`).join('')}
+  `;
+}
+
+/* ---------------- INTERACTIONS ---------------- */
+function closeMenus() { document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('open')); }
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function switchView(v) { state.view = v; renderAll(); }
+function closeChartTab() { state.chartConfig = null; state.view = 'report'; fetchReport(); }
+function toggleSql() { state.showSql = !state.showSql; renderBanner(); }
+function toggleFilter(idx) { state.filters[idx].enabled = state.filters[idx].enabled === false ? true : false; state.page = 1; fetchReport(); }
+function removeFilter(idx) { state.filters.splice(idx, 1); state.page = 1; fetchReport(); }
+function clearRowSearch() { state.searchText = ''; document.getElementById('search-input').value = ''; state.page = 1; fetchReport(); }
+function clearCustomSql() { state.customSql = ''; state.page = 1; fetchReport(); }
+function sortByColumn(col) {
+  if (state.sortBy === col) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+  else { state.sortBy = col; state.sortDir = 'asc'; }
+  fetchReport();
+}
+function goPage(p) { state.page = Math.max(1, p); fetchReport(); }
+function changePageSize(n) { state.pageSize = Number(n) || 15; state.page = 1; fetchReport(); }
+function resizeChart(d) { state.chartHeight = Math.max(240, Math.min(620, state.chartHeight + d)); renderWorkspace(); }
+
+async function quickSwitchChartType(newType) {
+  if (!state.chartConfig) state.chartConfig = { enabled: true };
+  state.chartConfig.type = newType;
+  state.chartConfig.enabled = true;
+  await fetchReport();
+}
+
+function saveCurrentReportPrompt() {
+  const name = prompt(state.lang === 'fa' ? 'نام گزارش را وارد کنید:' : 'Enter saved report name:');
+  if (!name || !name.trim()) return;
+  const list = loadSavedReports();
+  const id = 'sr_' + Date.now();
+  list.push({
+    id, name: name.trim(),
+    view: state.view, filters: state.filters, sortBy: state.sortBy, sortDir: state.sortDir,
+    visibleColumns: state.visibleColumns, chartConfig: state.chartConfig, pageSize: state.pageSize
+  });
+  persistSavedReports(list);
+  state.savedReportId = id;
+  renderSavedReportsDropdown();
+}
+
+function deleteSelectedReport() {
+  const list = loadSavedReports().filter(r => r.id !== state.savedReportId);
+  persistSavedReports(list);
+  resetReport();
+}
+
+/* Edit Chart Modal (ویرایش نمودار) */
+function openEditChartModal() {
+  const tmeta = getActiveTableMeta();
+  if (!tmeta) return;
+  const cols = tmeta.column_meta || [];
+  const numCols = cols.filter(c => c.is_numeric);
+  const cfg = state.chartConfig || { type: 'pie', aggregation: 'count', label_column: (cols.find(c => !c.is_numeric) || cols[0]).name, value_column: '*', extra_column: '', sort_by: 'value_desc', title: '' };
+
+  document.getElementById('ec-type').value = cfg.type || 'pie';
+  document.getElementById('ec-agg').value = cfg.aggregation || 'count';
+  document.getElementById('ec-sort').value = cfg.sort_by || 'value_desc';
+  document.getElementById('ec-title').value = cfg.title || '';
+
+  const optsHtml = cols.map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))} (${esc(c.name)})</option>`).join('');
+  const numHtml = (numCols.length ? numCols : cols).map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))} (${esc(c.name)})</option>`).join('');
+
+  document.getElementById('ec-label').innerHTML = optsHtml;
+  document.getElementById('ec-label').value = cfg.label_column || (cols[0] && cols[0].name) || '';
+
+  document.getElementById('ec-value').innerHTML = `<option value="*">${esc(t('countOpt'))}</option>` + numHtml;
+  document.getElementById('ec-value').value = cfg.value_column || '*';
+
+  document.getElementById('ec-extra').innerHTML = `<option value="">${esc(t('extraColNone'))}</option>` + optsHtml;
+  document.getElementById('ec-extra').value = cfg.extra_column || '';
+
+  document.getElementById('ec-x').innerHTML = numHtml;
+  document.getElementById('ec-y').innerHTML = numHtml;
+  document.getElementById('ec-r').innerHTML = numHtml;
+  if (numCols.length >= 2) {
+    document.getElementById('ec-x').value = cfg.x_column || numCols[0].name;
+    document.getElementById('ec-y').value = cfg.y_column || numCols[1].name;
+    document.getElementById('ec-r').value = cfg.r_column || (numCols[2] || numCols[1]).name;
+  }
+  syncEditChartVisibility();
+  openModal('chart-modal');
+}
+
+function syncEditChartVisibility() {
+  const ct = document.getElementById('ec-type').value;
+  document.getElementById('ec-xy-row').style.display = (ct === 'scatter' || ct === 'bubble') ? 'grid' : 'none';
+  document.getElementById('ec-r-row').style.display = (ct === 'bubble') ? 'block' : 'none';
+}
+
+document.getElementById('ec-type').addEventListener('change', syncEditChartVisibility);
+document.getElementById('chart-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  state.chartConfig = {
+    enabled: true,
+    type: document.getElementById('ec-type').value,
+    aggregation: document.getElementById('ec-agg').value,
+    label_column: document.getElementById('ec-label').value,
+    value_column: document.getElementById('ec-value').value,
+    extra_column: document.getElementById('ec-extra').value,
+    sort_by: document.getElementById('ec-sort').value,
+    x_column: document.getElementById('ec-x').value,
+    y_column: document.getElementById('ec-y').value,
+    r_column: document.getElementById('ec-r').value,
+    title: document.getElementById('ec-title').value.trim(),
+  };
+  state.view = 'chart';
+  closeModal('chart-modal');
+  await fetchReport();
+});
+
+/* Manual Add Filter Modal */
+function openFilterModal() {
+  const tmeta = getActiveTableMeta();
+  if (!tmeta) return;
+  document.getElementById('fm-col').innerHTML = tmeta.column_meta.map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))}</option>`).join('');
+  document.getElementById('fm-op').value = 'eq';
+  document.getElementById('fm-val').value = '';
+  document.getElementById('fm-val-wrap').style.display = 'block';
+  openModal('filter-modal');
+}
+document.getElementById('fm-op').addEventListener('change', e => {
+  document.getElementById('fm-val-wrap').style.display = (e.target.value === 'is_null' || e.target.value === 'is_not_null') ? 'none' : 'block';
+});
+document.getElementById('filter-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const col = document.getElementById('fm-col').value;
+  const op = document.getElementById('fm-op').value;
+  const val = (op === 'is_null' || op === 'is_not_null') ? null : document.getElementById('fm-val').value;
+  state.filters.push({ id: 'm_' + Date.now(), column: col, op, value: val, enabled: true, label: '' });
+  state.page = 1;
+  closeModal('filter-modal');
+  await fetchReport();
+});
+
+/* Select Columns Modal */
+function openColsModal() {
+  const tmeta = getActiveTableMeta();
+  if (!tmeta) return;
+  const visSet = new Set(state.visibleColumns);
+  document.getElementById('cm-list').innerHTML = tmeta.column_meta.map(c => `
+    <label class="col-check">
+      <input type="checkbox" value="${esc(c.name)}" ${visSet.has(c.name) ? 'checked' : ''} />
+      <span>${esc(colLabel(c))}</span>
+    </label>
+  `).join('');
+  openModal('cols-modal');
+}
+document.getElementById('cols-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const checked = Array.from(document.querySelectorAll('#cm-list input:checked')).map(i => i.value);
+  if (checked.length) state.visibleColumns = checked;
+  closeModal('cols-modal');
+  renderWorkspace();
+});
+
+/* Database Modal (Built-in / Oracle / SQLite) */
+function renderBuiltinDbCards() {
+  const dbs = (state.meta && state.meta.builtin_databases) || [];
+  const curId = state.meta && state.meta.database && state.meta.database.db_id;
+  document.getElementById('dbtab-builtin').innerHTML = dbs.map(d => `
+    <div class="db-card ${curId === d.id ? 'active' : ''}" onclick="switchBuiltinDb('${esc(d.id)}')">
+      <div>
+        <div style="font-weight:700;font-size:13px;">${esc(state.lang === 'fa' ? d.label_fa : d.label_en)}</div>
+        <div style="font-size:11.5px;color:var(--muted);">${esc(d.id)}</div>
+      </div>
+      <span class="btn sm">${curId === d.id ? 'Active' : 'Use'}</span>
+    </div>
+  `).join('');
+}
+
+async function switchBuiltinDb(dbId) {
+  const msg = document.getElementById('db-msg');
+  msg.className = 'modal-msg';
+  try {
+    await apiFetch('/api/ui/db/switch', { method: 'POST', body: JSON.stringify({ db_id: dbId }) });
+    state.table = '';
+    await loadMeta(true);
+    closeModal('db-modal');
+  } catch (ex) {
+    msg.textContent = ex.message; msg.className = 'modal-msg err';
+  }
+}
+
+document.querySelectorAll('[data-dbtab]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-dbtab]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.dbtab;
+    document.getElementById('dbtab-builtin').style.display = tab === 'builtin' ? 'block' : 'none';
+    document.getElementById('dbtab-oracle').style.display = tab === 'oracle' ? 'block' : 'none';
+    document.getElementById('dbtab-sqlite').style.display = tab === 'sqlite' ? 'block' : 'none';
+    document.getElementById('db-msg').className = 'modal-msg';
+  });
+});
+
+document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = document.getElementById('ora-submit-btn');
+  const msg = document.getElementById('db-msg');
+  btn.disabled = true; msg.className = 'modal-msg';
+  try {
+    const res = await apiFetch('/api/ui/db/connect', {
+      method: 'POST',
+      body: JSON.stringify({
+        user: document.getElementById('ora-user').value,
+        password: document.getElementById('ora-pass').value,
+        dsn: document.getElementById('ora-dsn').value,
+        schema: document.getElementById('ora-schema').value,
+        wallet_dir: document.getElementById('ora-wallet').value,
+      })
+    });
+    msg.textContent = `Connected to Oracle schema ${res.owner} (${res.table_count} tables).`;
+    msg.className = 'modal-msg ok';
+    state.table = '';
+    await loadMeta(false);
+    setTimeout(() => closeModal('db-modal'), 700);
+  } catch (ex) {
+    msg.textContent = ex.message; msg.className = 'modal-msg err';
+  } finally { btn.disabled = false; }
+});
+
+document.getElementById('dbtab-sqlite').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = document.getElementById('sq-submit-btn');
+  const msg = document.getElementById('db-msg');
+  btn.disabled = true; msg.className = 'modal-msg';
+  try {
+    const res = await apiFetch('/api/ui/db/connect_sqlite', {
+      method: 'POST',
+      body: JSON.stringify({
+        path: document.getElementById('sq-path').value,
+        label: document.getElementById('sq-label').value,
+      })
+    });
+    msg.textContent = `Attached ${res.label} (${res.table_count} tables).`;
+    msg.className = 'modal-msg ok';
+    state.table = '';
+    await loadMeta(false);
+    setTimeout(() => closeModal('db-modal'), 700);
+  } catch (ex) {
+    msg.textContent = ex.message; msg.className = 'modal-msg err';
+  } finally { btn.disabled = false; }
+});
+
+/* ---------------- ALL 9 PURE CANVAS CHARTS (WITH IN-SLICE LABELS & EXTRA DETAILS) ---------------- */
 function rgba(hex, a) {
   const n = parseInt(hex.replace('#', ''), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
-function drawLegend(ctx, labels, values, total, lx, cy, h, pct) {
+function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct) {
   ctx.textAlign = 'left';
-  const startY = Math.max(22, cy - (labels.length * 22) / 2);
+  const lineH = extras && extras.some(Boolean) ? 32 : 22;
+  const startY = Math.max(24, cy - (labels.length * lineH) / 2);
   labels.forEach((lbl, i) => {
-    const ly = startY + i * 22;
+    const ly = startY + i * lineH;
     if (ly > h - 10) return;
     ctx.fillStyle = PALETTE[i % PALETTE.length];
     ctx.fillRect(lx, ly - 10, 11, 11);
     const s = lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl;
     const p = pct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
     ctx.fillStyle = '#0F172A';
-    ctx.font = '600 11.5px -apple-system, sans-serif';
-    ctx.fillText(`${s}: ${values[i]}${p}`, lx + 16, ly);
+    ctx.font = '600 12px "Segoe UI", Tahoma, sans-serif';
+    ctx.fillText(`${s} - ${values[i]}${p}`, lx + 16, ly);
+    if (extras && extras[i]) {
+      const exStr = extras[i].length > 36 ? extras[i].slice(0, 35) + '…' : extras[i];
+      ctx.fillStyle = '#64748B';
+      ctx.font = '11px "Segoe UI", Tahoma, sans-serif';
+      ctx.fillText(exStr, lx + 16, ly + 14);
+    }
   });
 }
 
@@ -452,7 +1512,7 @@ function drawChart(id, chart, height) {
   const canvas = document.getElementById(id);
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(canvas.parentElement.clientWidth - 20, 340);
+  const width = Math.max(Math.min(canvas.parentElement.clientWidth - 24, 960), 340);
   canvas.width = width * dpr;
   canvas.height = height * dpr;
   canvas.style.width = width + 'px';
@@ -464,30 +1524,53 @@ function drawChart(id, chart, height) {
 
   const labels = chart.labels || [];
   const values = (chart.values || []).map(v => Number(v) || 0);
+  const extras = chart.extra_values || [];
   if (!labels.length) return;
   const type = chart.type === 'donut' ? 'doughnut' : (chart.type || 'bar');
 
   if (type === 'pie' || type === 'doughnut') {
     const total = values.reduce((a, b) => a + Math.max(b, 0), 0) || 1;
-    const cx = Math.min(width * 0.34, height * 0.56), cy = height / 2;
-    const rOut = Math.min(cx - 20, height * 0.43), rIn = type === 'doughnut' ? rOut * 0.54 : 0;
+    const hasLegend = width > 560 && (labels.length > 3 || extras.some(Boolean));
+    const cx = hasLegend ? Math.min(width * 0.34, height * 0.56) : width / 2;
+    const cy = height / 2;
+    const rOut = Math.min(cx - 20, height * 0.43);
+    const rIn = type === 'doughnut' ? rOut * 0.52 : 0;
     let a = -Math.PI / 2;
     values.forEach((v, i) => {
       const s = (Math.max(v, 0) / total) * Math.PI * 2;
       ctx.beginPath();
       if (rIn > 0) { ctx.arc(cx, cy, rOut, a, a + s); ctx.arc(cx, cy, rIn, a + s, a, true); }
       else { ctx.moveTo(cx, cy); ctx.arc(cx, cy, rOut, a, a + s); }
-      ctx.closePath(); ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.closePath();
+      ctx.fillStyle = PALETTE[i % PALETTE.length];
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // In-slice label (matching Screenshot 1: "فعال - 12", "غیرفعال - 8")
+      if (s > 0.32 && rIn === 0) {
+        const mid = a + s / 2;
+        const tx = cx + Math.cos(mid) * (rOut * 0.58);
+        const ty = cy + Math.sin(mid) * (rOut * 0.58);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '700 12.5px "Segoe UI", Tahoma, sans-serif';
+        ctx.textAlign = 'center';
+        const shortLbl = labels[i].length > 14 ? labels[i].slice(0, 13) + '…' : labels[i];
+        ctx.fillText(`${shortLbl} - ${v}`, tx, ty + 4);
+      }
       a += s;
     });
     if (rIn > 0) {
-      ctx.textAlign = 'center'; ctx.fillStyle = '#64748B'; ctx.font = '600 11.5px -apple-system, sans-serif';
-      ctx.fillText('Total', cx, cy - 6);
-      ctx.fillStyle = '#0F172A'; ctx.font = '700 15px -apple-system, sans-serif';
-      ctx.fillText(total.toLocaleString(undefined, { maximumFractionDigits: 2 }), cx, cy + 14);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#64748B';
+      ctx.font = '600 12px "Segoe UI", Tahoma, sans-serif';
+      ctx.fillText(t('totalLbl'), cx, cy - 6);
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '700 16px "Segoe UI", Tahoma, sans-serif';
+      ctx.fillText(total.toLocaleString(undefined, { maximumFractionDigits: 2 }), cx, cy + 15);
     }
-    drawLegend(ctx, labels, values, total, cx + rOut + 24, cy, height, true);
+    if (hasLegend) drawLegend(ctx, labels, values, extras, total, cx + rOut + 28, cy, height, true);
 
   } else if (type === 'polarArea') {
     const maxV = Math.max(...values.map(v => Math.max(v, 0)), 1);
@@ -498,14 +1581,14 @@ function drawChart(id, chart, height) {
     values.forEach((v, i) => {
       const r = (Math.max(v, 0) / maxV) * maxR, a0 = -Math.PI / 2 + i * step;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a0 + step); ctx.closePath();
-      ctx.fillStyle = rgba(PALETTE[i % PALETTE.length], 0.72); ctx.fill();
+      ctx.fillStyle = rgba(PALETTE[i % PALETTE.length], 0.78); ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
     });
-    drawLegend(ctx, labels, values, 1, cx + maxR + 24, cy, height, false);
+    drawLegend(ctx, labels, values, extras, 1, cx + maxR + 28, cy, height, false);
 
   } else if (type === 'radar') {
     const n = labels.length, maxV = Math.max(...values.map(v => Math.max(v, 0)), 1) * 1.1;
-    const cx = width / 2, cy = height / 2 + 4, maxR = Math.min(width * 0.36, height * 0.38);
+    const cx = width / 2, cy = height / 2 + 4, maxR = Math.min(width * 0.35, height * 0.38);
     ctx.strokeStyle = '#E2E8F0';
     for (let ring = 1; ring <= 4; ring++) {
       const rr = (maxR * ring) / 4;
@@ -520,7 +1603,7 @@ function drawChart(id, chart, height) {
     for (let i = 0; i < n; i++) {
       const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR); ctx.stroke();
-      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px -apple-system, sans-serif';
+      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif';
       ctx.textAlign = Math.abs(Math.cos(a)) < 0.2 ? 'center' : (Math.cos(a) > 0 ? 'left' : 'right');
       ctx.fillText(`${labels[i].slice(0, 14)} (${values[i]})`, cx + Math.cos(a) * (maxR + 18), cy + Math.sin(a) * (maxR + 16) + 4);
     }
@@ -530,30 +1613,30 @@ function drawChart(id, chart, height) {
       const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
-    ctx.closePath(); ctx.fillStyle = rgba('#1D4ED8', 0.22); ctx.fill(); ctx.strokeStyle = '#1D4ED8'; ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.closePath(); ctx.fillStyle = rgba('#1D6FA5', 0.24); ctx.fill(); ctx.strokeStyle = '#1D6FA5'; ctx.lineWidth = 2.4; ctx.stroke();
 
   } else if (type === 'horizontalBar') {
-    const padL = 130, padR = 52, padT = 18, padB = 26, pW = width - padL - padR, pH = height - padT - padB;
+    const padL = 140, padR = 60, padT = 18, padB = 28, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.12;
-    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'center';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
     for (let i = 0; i <= 4; i++) {
       const x = padL + (pW * i) / 4;
       ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
       ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), x, padT + pH + 16);
     }
-    const slot = pH / labels.length, barH = Math.min(28, slot * 0.64);
+    const slot = pH / labels.length, barH = Math.min(30, slot * 0.64);
     labels.forEach((lbl, i) => {
       const y = padT + i * slot + (slot - barH) / 2, w = (Math.max(values[i], 0) / maxV) * pW;
       ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(padL, y, w, barH, [0, 5, 5, 0]); ctx.fill();
-      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
-      ctx.fillText(lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl, padL - 10, y + barH / 2 + 4);
+      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'right';
+      ctx.fillText(lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl, padL - 10, y + barH / 2 + 4);
       ctx.fillStyle = '#0F172A'; ctx.textAlign = 'left'; ctx.fillText(String(values[i]), padL + w + 8, y + barH / 2 + 4);
     });
 
   } else if (type === 'line') {
-    const padL = 56, padR = 24, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    const padL = 56, padR = 26, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.15;
-    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px sans-serif'; ctx.textAlign = 'right';
     for (let i = 0; i <= 4; i++) {
       const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
@@ -564,29 +1647,29 @@ function drawChart(id, chart, height) {
       y: padT + pH - (Math.max(v, 0) / maxV) * pH, v, lbl: labels[i]
     }));
     const grad = ctx.createLinearGradient(0, padT, 0, padT + pH);
-    grad.addColorStop(0, 'rgba(37,99,235,0.22)'); grad.addColorStop(1, 'rgba(37,99,235,0.01)');
+    grad.addColorStop(0, 'rgba(29,111,165,0.22)'); grad.addColorStop(1, 'rgba(29,111,165,0.01)');
     ctx.beginPath(); ctx.moveTo(pts[0].x, padT + pH); pts.forEach(p => ctx.lineTo(p.x, p.y));
     ctx.lineTo(pts[pts.length - 1].x, padT + pH); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
     ctx.beginPath(); pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-    ctx.strokeStyle = '#1D4ED8'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.strokeStyle = '#1D6FA5'; ctx.lineWidth = 2.6; ctx.stroke();
     pts.forEach((p, i) => {
       ctx.beginPath(); ctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2); ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(p.v), p.x, p.y - 10);
-      ctx.fillStyle = '#334155'; ctx.font = '11px -apple-system, sans-serif';
-      ctx.fillText(p.lbl.slice(0, 12), p.x, padT + pH + 18);
+      ctx.fillStyle = '#334155'; ctx.font = '11px "Segoe UI", Tahoma, sans-serif';
+      ctx.fillText(p.lbl.slice(0, 14), p.x, padT + pH + 18);
     });
 
   } else if (type === 'scatter' || type === 'bubble') {
-    const padL = 60, padR = 28, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    const padL = 62, padR = 28, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
     const xs = (chart.x_values && chart.x_values.length === labels.length) ? chart.x_values.map(Number) : labels.map((_, i) => i + 1);
     const ys = (chart.y_values && chart.y_values.length === labels.length) ? chart.y_values.map(Number) : values;
     const rs = (chart.r_values && chart.r_values.length === labels.length) ? chart.r_values.map(v => Math.max(Number(v) || 1, 0.1)) : ys.map(v => Math.max(v, 1));
     const minX = Math.min(...xs), maxX = Math.max(...xs), spanX = (maxX - minX) || 1;
     const xLo = minX - spanX * 0.12, xHi = maxX + spanX * 0.12;
     const minY = Math.min(0, ...ys), maxY = Math.max(...ys, 1) * 1.18, spanY = (maxY - minY) || 1, maxR = Math.max(...rs, 1);
-    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px -apple-system, sans-serif';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px sans-serif';
     for (let i = 0; i <= 4; i++) {
       const y = padT + pH - (pH * i) / 4, x = padL + (pW * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pW, y); ctx.stroke();
@@ -598,150 +1681,173 @@ function drawChart(id, chart, height) {
       const px = padL + ((xs[i] - xLo) / (xHi - xLo)) * pW, py = padT + pH - ((ys[i] - minY) / spanY) * pH;
       const rad = type === 'bubble' ? (8 + Math.sqrt(rs[i] / maxR) * 20) : 6.5, col = PALETTE[i % PALETTE.length];
       ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fillStyle = rgba(col, type === 'bubble' ? 0.52 : 0.9); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = rgba(col, type === 'bubble' ? 0.55 : 0.9); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(lbl.slice(0, 14), px, py - rad - 5);
     });
 
   } else {
-    const padL = 56, padR = 20, padT = 24, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    const padL = 58, padR = 24, padT = 26, padB = 48, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.15;
-    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px sans-serif'; ctx.textAlign = 'right';
     for (let i = 0; i <= 4; i++) {
       const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
       ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
     }
-    const slot = pW / labels.length, barW = Math.min(54, slot * 0.62);
+    const slot = pW / labels.length, barW = Math.min(60, slot * 0.58);
     labels.forEach((lbl, i) => {
       const x = padL + i * slot + (slot - barW) / 2, h = (Math.max(values[i], 0) / maxV) * pH, y = padT + pH - h;
       ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(x, y, barW, h, [5, 5, 0, 0]); ctx.fill();
-      ctx.fillStyle = '#0F172A'; ctx.font = '600 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(String(values[i]), x + barW / 2, y - 6);
-      ctx.fillStyle = '#334155'; ctx.font = '11.5px -apple-system, sans-serif';
-      ctx.fillText(lbl.length > 14 ? lbl.slice(0, 13) + '…' : lbl, x + barW / 2, padT + pH + 18);
+      ctx.fillStyle = '#0F172A'; ctx.font = '700 12px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(values[i]), x + barW / 2, y - 7);
+      ctx.fillStyle = '#334155'; ctx.font = '11.5px "Segoe UI", Tahoma, sans-serif';
+      ctx.fillText(lbl.length > 15 ? lbl.slice(0, 14) + '…' : lbl, x + barW / 2, padT + pH + 18);
     });
   }
 }
 
-/* ---------------- ACTIONS ---------------- */
-function setChartType(i, t) { state.messages[i].chart.type = t; render(); }
-function resizeChart(i, d) { state.messages[i].chartHeight = Math.max(200, Math.min(560, (state.messages[i].chartHeight || 300) + d)); render(); }
-function toggleDetails(i) { state.messages[i].showDetails = !state.messages[i].showDetails; render(); }
-function exportPng(cid, title) {
-  const c = document.getElementById(cid); if (!c) return;
-  const a = document.createElement('a'); a.download = (title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.png';
-  a.href = c.toDataURL('image/png'); a.click();
+/* ---------------- EXPORTS ---------------- */
+function exportChartPng() {
+  const c = document.getElementById('report-chart-canvas');
+  if (!c) return;
+  const a = document.createElement('a');
+  a.download = (state.table || 'chart').toLowerCase() + '_chart.png';
+  a.href = c.toDataURL('image/png');
+  a.click();
 }
-function exportJson(i) { dl('result.json', JSON.stringify(state.messages[i].rows || state.messages[i].chart, null, 2), 'application/json'); }
-function exportCsv(i) {
-  const rows = state.messages[i].rows || []; if (!rows.length) return;
-  const cols = Object.keys(rows[0]);
-  dl('result.csv', [cols.join(',')].concat(rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(','))).join('\n'), 'text/csv');
+function exportJson() {
+  const rows = (state.lastResult && state.lastResult.rows) || [];
+  dl((state.table || 'report').toLowerCase() + '.json', JSON.stringify(rows, null, 2), 'application/json');
+}
+function exportCsv() {
+  const rows = (state.lastResult && state.lastResult.rows) || [];
+  if (!rows.length) return;
+  const cols = state.visibleColumns.length ? state.visibleColumns : Object.keys(rows[0]);
+  const csvTxt = '\uFEFF' + [cols.join(',')].concat(rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(','))).join('\n');
+  dl((state.table || 'report').toLowerCase() + '.csv', csvTxt, 'text/csv;charset=utf-8');
 }
 function dl(name, txt, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: mime })); a.download = name; a.click(); }
 
-async function runPrompt(mode, text) {
-  document.getElementById('mode-sel').value = mode;
-  document.getElementById('prompt-in').value = text;
-  await sendPrompt(text, mode);
+/* ---------------- SLIDE-OVER AI CHAT / AGENT / DOCS DRAWER ---------------- */
+function toggleChatDrawer(open) {
+  document.getElementById('chat-drawer-bg').classList.toggle('open', open);
+  document.getElementById('chat-drawer').style.display = open ? 'flex' : 'none';
+  if (open) renderChat();
+}
+function renderChat() {
+  const body = document.getElementById('chat-body');
+  if (!state.chatMessages.length) {
+    body.innerHTML = `<div class="empty-state">${state.lang === 'fa' ? 'سوال SQL، تحلیل عامل هوشمند (Agent) یا جستجوی مستندات بپرسید.' : 'Ask multi-table SQL, Agent tool analysis, or RAG Docs questions.'}</div>`;
+    return;
+  }
+  body.innerHTML = state.chatMessages.map(m => {
+    if (m.role === 'user') return `<div class="chat-msg user">${esc(m.content)}</div>`;
+    if (m.loading) return `<div class="chat-msg ai"><span class="spinner"></span> Running ${esc(m.mode.toUpperCase())}...</div>`;
+    let extra = '';
+    if (m.sql) extra += `<pre style="background:#0F172A;color:#E2E8F0;padding:8px;border-radius:6px;font-size:11.5px;overflow-x:auto;direction:ltr;text-align:left;margin-top:8px;">${esc(m.sql)}</pre>`;
+    if (m.rows && m.rows.length) {
+      const cols = Object.keys(m.rows[0]);
+      extra += `<div style="overflow:auto;max-height:180px;margin-top:8px;border:1px solid var(--border);border-radius:6px;"><table class="ir-table"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${m.rows.slice(0, 10).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    return `<div class="chat-msg ai"><div>${esc(m.content || '')}</div>${extra}<div style="font-size:11px;color:var(--muted);margin-top:6px;">${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</div></div>`;
+  }).join('');
+  body.scrollTop = body.scrollHeight;
 }
 
-async function sendPrompt(prompt, mode) {
-  if (!prompt.trim() || state.busy) return;
-  const history = state.messages.filter(m => !m.loading).map(m => ({ role: m.role, content: m.content }));
-  state.messages.push({ role: 'user', mode, content: prompt });
-  state.messages.push({ role: 'assistant', mode, loading: true });
-  state.busy = true;
-  document.getElementById('send-btn').disabled = true;
-  document.getElementById('prompt-in').value = '';
-  render();
-
+document.getElementById('chat-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const inp = document.getElementById('chat-input');
+  const promptTxt = inp.value.trim();
+  const mode = document.getElementById('chat-mode-sel').value;
+  if (!promptTxt || state.chatBusy) return;
+  inp.value = '';
+  state.chatMessages.push({ role: 'user', mode, content: promptTxt });
+  state.chatMessages.push({ role: 'assistant', mode, loading: true });
+  state.chatBusy = true;
+  renderChat();
   try {
-    const res = await apiFetch('/api/ui/chat', { method: 'POST', body: JSON.stringify({ mode, prompt, history }) });
-    state.messages[state.messages.length - 1] = {
-      role: 'assistant', mode: res.mode, content: res.answer,
-      sql: res.sql, sql_error: res.sql_error, rows: res.rows, chart: res.chart,
-      sources: res.sources, tool_trace: res.tool_trace, latency_s: res.latency_s, showDetails: false
+    const res = await apiFetch('/api/ui/chat', { method: 'POST', body: JSON.stringify({ mode, prompt: promptTxt }) });
+    state.chatMessages[state.chatMessages.length - 1] = {
+      role: 'assistant', mode: res.mode, content: res.answer, sql: res.sql, rows: res.rows, latency_s: res.latency_s
     };
   } catch (ex) {
-    state.messages[state.messages.length - 1] = { role: 'assistant', mode, content: 'Error: ' + ex.message, latency_s: 0 };
+    state.chatMessages[state.chatMessages.length - 1] = { role: 'assistant', mode, content: 'Error: ' + ex.message, latency_s: 0 };
   } finally {
-    state.busy = false;
-    document.getElementById('send-btn').disabled = false;
-    render();
-  }
-}
-
-document.getElementById('chat-form').addEventListener('submit', e => {
-  e.preventDefault();
-  sendPrompt(document.getElementById('prompt-in').value, document.getElementById('mode-sel').value);
-});
-document.getElementById('clear-btn').addEventListener('click', () => { state.messages = []; render(); });
-
-/* Connect Oracle DB Modal */
-const dbModal = document.getElementById('db-modal');
-const dbMsg = document.getElementById('db-msg');
-document.getElementById('open-db-btn').addEventListener('click', () => { dbMsg.className = 'modal-msg'; dbModal.classList.add('open'); });
-document.getElementById('db-cancel-btn').addEventListener('click', () => dbModal.classList.remove('open'));
-document.getElementById('db-disconnect-btn').addEventListener('click', async () => {
-  await apiFetch('/api/ui/db/disconnect', { method: 'POST', body: '{}' });
-  state.messages = [];
-  await loadMeta();
-  dbModal.classList.remove('open');
-});
-document.getElementById('db-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const btn = document.getElementById('db-connect-btn');
-  btn.disabled = true; btn.textContent = 'Connecting...';
-  dbMsg.className = 'modal-msg';
-  try {
-    const res = await apiFetch('/api/ui/db/connect', {
-      method: 'POST',
-      body: JSON.stringify({
-        user: document.getElementById('ora-user').value,
-        password: document.getElementById('ora-pass').value,
-        dsn: document.getElementById('ora-dsn').value,
-        schema: document.getElementById('ora-schema').value,
-        wallet_dir: document.getElementById('ora-wallet').value
-      })
-    });
-    dbMsg.textContent = `Connected to Oracle schema ${res.owner} (${res.table_count} tables found).`;
-    dbMsg.className = 'modal-msg ok';
-    state.messages = [];
-    await loadMeta();
-    setTimeout(() => dbModal.classList.remove('open'), 900);
-  } catch (ex) {
-    dbMsg.textContent = ex.message;
-    dbMsg.className = 'modal-msg err';
-  } finally {
-    btn.disabled = false; btn.textContent = 'Connect';
+    state.chatBusy = false;
+    renderChat();
   }
 });
 
-/* Optional API Key Modal */
+/* ---------------- EVENT WIRING ---------------- */
+document.getElementById('search-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const val = document.getElementById('search-input').value;
+  state.searchText = val;
+  if (state.searchMode === 'ai') runAISearch(val);
+  else { state.page = 1; fetchReport(); }
+});
+document.getElementById('search-clear-btn').addEventListener('click', () => {
+  document.getElementById('search-input').value = '';
+  state.searchText = '';
+  if (state.searchMode !== 'ai') { state.page = 1; fetchReport(); }
+});
+document.getElementById('table-select').addEventListener('change', e => {
+  state.table = e.target.value;
+  resetReport();
+});
+document.getElementById('saved-report-sel').addEventListener('change', e => {
+  const id = e.target.value;
+  if (id === '__primary__') { resetReport(); return; }
+  const found = loadSavedReports().find(r => r.id === id);
+  if (!found) return;
+  state.savedReportId = id;
+  state.view = found.view || 'report';
+  state.filters = found.filters || [];
+  state.sortBy = found.sortBy || '';
+  state.sortDir = found.sortDir || 'asc';
+  state.visibleColumns = found.visibleColumns || [];
+  state.chartConfig = found.chartConfig || null;
+  state.pageSize = found.pageSize || 15;
+  state.page = 1;
+  fetchReport();
+});
+document.getElementById('lang-btn').addEventListener('click', () => setLang(state.lang === 'fa' ? 'en' : 'fa'));
+document.getElementById('open-db-btn').addEventListener('click', () => { renderBuiltinDbCards(); openModal('db-modal'); });
+document.getElementById('open-chat-btn').addEventListener('click', () => toggleChatDrawer(true));
+document.getElementById('toggle-sql-btn').addEventListener('click', toggleSql);
+document.getElementById('close-banner-btn').addEventListener('click', () => { state.aiBanner = null; renderBanner(); });
+
+document.getElementById('actions-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  const m = document.getElementById('actions-menu');
+  const open = !m.classList.contains('open');
+  closeMenus();
+  if (open) m.classList.add('open');
+});
+document.getElementById('ai-suggest-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  const m = document.getElementById('ai-suggest-menu');
+  const open = !m.classList.contains('open');
+  closeMenus();
+  if (open) m.classList.add('open');
+});
+document.addEventListener('click', () => closeMenus());
+
 document.getElementById('key-form').addEventListener('submit', async e => {
   e.preventDefault();
   state.apiKey = document.getElementById('key-input').value.trim();
   try {
-    await loadMeta();
+    await loadMeta(true);
     sessionStorage.setItem('local_llm_key', state.apiKey);
-    document.getElementById('key-modal').classList.remove('open');
-  } catch (ex) {
+    closeModal('key-modal');
+  } catch {
     const m = document.getElementById('key-msg');
     m.textContent = 'Invalid API key.'; m.className = 'modal-msg err';
   }
 });
 
-function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
-function formatMd(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code style="background:#F1F5F9;padding:1px 4px;border-radius:4px;font-family:var(--mono);font-size:12px;">$1</code>'); }
-function renderTable(rows) {
-  const cols = Object.keys(rows[0]);
-  return `<table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('') + `</tbody></table>`;
-}
-
-loadMeta().catch(() => {});
+loadMeta(true).catch(() => {});
 </script>
 </body>
 </html>
