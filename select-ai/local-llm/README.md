@@ -41,7 +41,8 @@ Qwen3.5-9B on NVIDIA T4 (16 GB) or L4 (24 GB)
 
 | File | Purpose |
 | --- | --- |
-| `start_windows_server.ps1` | One-command Windows Server PowerShell launcher exposing the Ask Oracle UI & OpenAI API on port `5000` over your local server IP. |
+| `start_windows_server.bat` | Pure `cmd.exe` Windows Server launcher exposing the Ask Oracle UI & OpenAI API on port `5000` over your local server IP (no PowerShell required). |
+| `start_windows_server.ps1` | PowerShell Windows Server launcher exposing the Ask Oracle UI & OpenAI API on port `5000` over your local server IP. |
 | `server_setup.sh` | Linux GPU server bootstrap (auto-detects T4 vs L4, runs Ollama or vLLM + proxy + `cloudflared`/`localhost.run`/`caddy` HTTPS). |
 | `openai_auth_proxy.py` | Zero-dependency Python 3 server providing Bearer auth, Qwen3.5 thinking guard, OpenAI `/v1/*` proxy, and the Ask Oracle UI at `/`. |
 | `apex_backend.py` | Local MovieStream SQLite DB (6 tables), 50-chunk support-site RAG retriever, ReAct agent loop, and 9-type chart builder. |
@@ -59,91 +60,75 @@ Qwen3.5-9B on NVIDIA T4 (16 GB) or L4 (24 GB)
 2. **Python 3.10+** installed and on `PATH` ([python.org](https://www.python.org/downloads/windows/)). Zero `pip install` packages are required for the proxy or UI.
 3. **Ollama for Windows** installed ([ollama.com/download/windows](https://ollama.com/download/windows)).
 
-### 2. Clone the Repository
-```powershell
+### 2. Command Prompt (`cmd.exe`) — Recommended if You Only Have CMD Access
+
+#### Clone & Open Firewall Port 5000 (Admin `cmd.exe`)
+```cmd
 git clone https://github.com/shervinghaffari79/oracle-autonomous-database-samples.git
 cd oracle-autonomous-database-samples
+
+netsh advfirewall firewall add rule name="Ask Oracle Select AI (TCP 5000)" dir=in action=allow protocol=TCP localport=5000
 ```
 
-### 3. Open Inbound Port 5000 in Windows Defender Firewall
-Run once in an **Administrator PowerShell**:
-```powershell
-New-NetFirewallRule `
-  -DisplayName "Ask Oracle Select AI Local LLM (TCP 5000)" `
-  -Direction Inbound `
-  -Protocol TCP `
-  -LocalPort 5000 `
-  -Action Allow
+#### One-Command Launch (`start_windows_server.bat`)
+```cmd
+set API_KEY=sk-local-replace-with-strong-key
+set PORT=5000
+set BIND_HOST=0.0.0.0
+select-ai\local-llm\start_windows_server.bat
 ```
-*(Or pass `-OpenFirewall` to `start_windows_server.ps1` from an Administrator PowerShell.)*
+*(To bind to one specific LAN IP instead of all interfaces, set `set BIND_HOST=192.168.1.50` before running the `.bat` file. Check your local IP with `ipconfig`.)*
 
-### 4. Start the Server on Port 5000 (All Interfaces / Local Server IP)
-```powershell
-# Allow script execution for this session (if restricted by default policy)
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+#### Manual `cmd.exe` Launch (Without the `.bat` Script)
+```cmd
+REM 1. Keep Ollama bound to loopback 127.0.0.1:11434
+set OLLAMA_HOST=127.0.0.1:11434
+set OLLAMA_CONTEXT_LENGTH=32768
+REM (Use 8192 for T4 16GB, 32768 for L4 24GB)
+set OLLAMA_NUM_PARALLEL=1
+set OLLAMA_FLASH_ATTENTION=1
+set OLLAMA_KV_CACHE_TYPE=q8_0
+set OLLAMA_KEEP_ALIVE=-1
+start "" /B ollama serve
+ollama pull qwen3.5:9b
 
-# Bind to 0.0.0.0:5000 (accessible via your Windows Server's LAN IP, e.g. http://192.168.1.50:5000)
-.\select-ai\local-llm\start_windows_server.ps1 -Port 5000 -ApiKey "sk-local-replace-with-strong-key"
+REM 2. Start authenticated proxy + Ask Oracle UI on <LOCAL_SERVER_IP>:5000
+set UPSTREAM_URL=http://127.0.0.1:11434
+set UPSTREAM_BACKEND=ollama
+set PROXY_HOST=0.0.0.0
+set PROXY_PORT=5000
+set DEFAULT_MODEL=qwen3.5:9b
+set THINKING_MODE=off
+set API_KEY=sk-local-replace-with-strong-key
+python select-ai\local-llm\openai_auth_proxy.py
 ```
 
-To bind to **one specific local server IP** instead of `0.0.0.0`:
-```powershell
-.\select-ai\local-llm\start_windows_server.ps1 -BindHost "192.168.1.50" -Port 5000 -ApiKey "sk-local-replace-with-strong-key"
+#### Run at Boot in `cmd.exe` (`schtasks`, Admin `cmd.exe`)
+```cmd
+schtasks /Create /TN "AskOracleSelectAI-Qwen35" /SC ONSTART /RU SYSTEM /RL HIGHEST /F /TR "cmd.exe /c \"set API_KEY=sk-local-replace-with-strong-key&& set PORT=5000&& C:\path\to\oracle-autonomous-database-samples\select-ai\local-llm\start_windows_server.bat\""
+schtasks /Run /TN "AskOracleSelectAI-Qwen35"
 ```
 
-### 5. Access & Verify from Any Machine on Your Network
-Find your Windows Server IP with `(Get-NetIPAddress -AddressFamily IPv4).IPAddress` (also printed by the script):
+### 3. Access & Verify from Any Machine on Your Network
+Find your Windows Server IP with `ipconfig` (also printed by the launcher):
 
 - **Ask Oracle APEX-style Web UI:** `http://<LOCAL_SERVER_IP>:5000/`
   - Username: `askoracleadmin`
-  - API Key: the `ApiKey` you configured (or auto-generated key printed at startup)
+  - API Key: the `API_KEY` you configured (or auto-generated key printed at startup)
 - **Health Check:** `http://<LOCAL_SERVER_IP>:5000/health`
 - **OpenAI-Compatible Base URL:** `http://<LOCAL_SERVER_IP>:5000/v1`
-- **Automated End-to-End Verification:**
-  ```powershell
-  python .\select-ai\local-llm\verify_endpoint.py `
-    --base-url "http://<LOCAL_SERVER_IP>:5000" `
-    --api-key "sk-local-replace-with-strong-key" `
-    --model "qwen3.5:9b"
+- **Automated End-to-End Verification (`cmd.exe`):**
+  ```cmd
+  python select-ai\local-llm\verify_endpoint.py --base-url http://<LOCAL_SERVER_IP>:5000 --api-key sk-local-replace-with-strong-key --model qwen3.5:9b
   ```
 
-### 6. Manual PowerShell Startup (Without the Helper Script)
-If you prefer starting each component manually in PowerShell:
+### 4. PowerShell Alternative (`start_windows_server.ps1`)
 ```powershell
-# 1. Keep Ollama bound to localhost only so all external traffic passes through Bearer auth
-$env:OLLAMA_HOST = "127.0.0.1:11434"
-$env:OLLAMA_CONTEXT_LENGTH = "32768"   # Use 8192 for T4 (16 GB), 32768 for L4 (24 GB)
-$env:OLLAMA_NUM_PARALLEL = "1"
-$env:OLLAMA_FLASH_ATTENTION = "1"
-$env:OLLAMA_KV_CACHE_TYPE = "q8_0"
-$env:OLLAMA_KEEP_ALIVE = "-1"
-Start-Process ollama -ArgumentList "serve" -WindowStyle Hidden
-ollama pull qwen3.5:9b
-
-# 2. Start the authenticated proxy + Ask Oracle UI on <LOCAL_SERVER_IP>:5000
-$env:UPSTREAM_URL = "http://127.0.0.1:11434"
-$env:UPSTREAM_BACKEND = "ollama"
-$env:PROXY_HOST = "0.0.0.0"            # Or specific IP e.g. "192.168.1.50"
-$env:PROXY_PORT = "5000"
-$env:DEFAULT_MODEL = "qwen3.5:9b"
-$env:THINKING_MODE = "off"
-$env:API_KEY = "sk-local-replace-with-strong-key"
-python .\select-ai\local-llm\openai_auth_proxy.py
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\select-ai\local-llm\start_windows_server.ps1 -Port 5000 -ApiKey "sk-local-replace-with-strong-key" -OpenFirewall
 ```
 
-### 7. Run Persistently at Boot on Windows Server (Scheduled Task)
-To keep the server running after you sign out of RDP, register a startup task in an **Administrator PowerShell**:
-```powershell
-$Action = New-ScheduledTaskAction `
-  -Execute "powershell.exe" `
-  -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\path\to\oracle-autonomous-database-samples\select-ai\local-llm\start_windows_server.ps1" -Port 5000 -ApiKey "sk-local-replace-with-strong-key"'
-$Trigger = New-ScheduledTaskTrigger -AtStartup
-$Principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-Register-ScheduledTask -TaskName "AskOracleSelectAI-Qwen35" -Action $Action -Trigger $Trigger -Principal $Principal -Force
-Start-ScheduledTask -TaskName "AskOracleSelectAI-Qwen35"
-```
-
-### 8. Connecting Cloud Oracle Autonomous Database to Your Windows Server
+### 5. Connecting Cloud Oracle Autonomous Database to Your Windows Server
 Browser/LAN clients can use `http://<LOCAL_SERVER_IP>:5000` directly. However, **Oracle Autonomous Database `DBMS_CLOUD_AI` requires HTTPS (TLS on port 443) with a trusted CA certificate**. Put a TLS reverse proxy in front of port `5000`:
 - **Private VCN / VPN / FastConnect:** Run **Caddy** or **IIS ARR** on port `443` forwarding to `127.0.0.1:5000` (with a CA-signed internal/public cert), and set `define AI_PRIVATE_TARGET='true'` in `select-ai/sql/config.sql`.
 - **Dev / Quick HTTPS Tunnel:** Run `cloudflared tunnel --url http://127.0.0.1:5000` on Windows Server and paste the resulting `*.trycloudflare.com` hostname into `select-ai/sql/config.sql`.
