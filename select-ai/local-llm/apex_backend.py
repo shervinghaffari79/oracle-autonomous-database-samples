@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
-Backend engine for the Ask Oracle Select AI APEX-style Live UI.
+Backend engine for the Local Qwen3.5-9B SQL & AI Assistant.
 
-Provides:
-  - In-memory MovieStream SQLite database (6 tables, auto-loading repo CSV if present)
-  - MovieStream Support Site RAG chunk index (auto-loading select-ai/sql/support-site/*.html)
-  - Live NL2SQL (SHOWSQL -> RUNSQL -> NARRATE + auto Chart spec), RAG, ReAct Agent, and Chat
-    backed by the local Ollama or vLLM Qwen3.5-9B server.
+Database modes:
+  1. Real Oracle Database (via `pip install oracledb` in pure-Python thin mode — no Instant Client needed).
+     Connect via env vars (ORACLE_USER, ORACLE_PASSWORD, ORACLE_DSN, optional ORACLE_WALLET_DIR / ORACLE_WALLET_PASSWORD)
+     OR at runtime from the UI's "Connect Oracle DB" dialog.
+  2. Built-in Sample DB (in-memory SQLite MovieStream schema) when no Oracle DB is connected,
+     so you can test NL2SQL, Agents, RAG, and all 9 chart types immediately.
 """
 
 import csv
+import datetime
+import decimal
 import glob
 import html
 import json
@@ -25,7 +28,7 @@ from collections import Counter
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-SCHEMA_DDL = """
+SAMPLE_SCHEMA_DDL = """
 CREATE TABLE GENRE (
     GENRE_ID INTEGER PRIMARY KEY,
     NAME TEXT NOT NULL -- Genre display name (Action, Comedy, Crime, Drama, Sci-Fi)
@@ -72,7 +75,7 @@ CREATE TABLE MOVIE_FROM_BOOK (
 );
 """.strip()
 
-VALID_TABLES = ("GENRE", "MOVIES", "ACTORS", "CUSTOMER", "STREAMS", "MOVIE_FROM_BOOK")
+SAMPLE_TABLES = ("GENRE", "MOVIES", "ACTORS", "CUSTOMER", "STREAMS", "MOVIE_FROM_BOOK")
 
 FALLBACK_BOOKS = [
     ("Dune", "2021-10-22", "Dune", "1965-08-01", "A young nobleman leads nomadic tribes in a battle to control a desert planet with a valuable spice."),
@@ -95,66 +98,71 @@ FALLBACK_RAG_CHUNKS = [
     },
     {
         "source": "playback-issues.html",
-        "title": "Issue: Audio Out of Sync with Video",
-        "text": "Issue: Audio Out of Sync with Video\nSolution: Refresh the video page or restart the video player to see if that resolves the issue. If the problem continues, try clearing your browser's cache and cookies. Ensure that your device's audio drivers are up to date. As a last resort, try using a different browser or device.",
-    },
-    {
-        "source": "playback-issues.html",
         "title": "Issue: Video Buffers Frequently",
-        "text": "Issue: Video Buffers Frequently\nSolution: First, check your internet connection to ensure you have sufficient bandwidth. Try lowering the video quality by selecting a lower resolution setting in the video player. Close any background applications or devices that may be using bandwidth. Restarting your modem and router can help improve the connection.",
+        "text": "Issue: Video Buffers Frequently\nSolution: Check your internet connection for sufficient bandwidth, lower the video resolution in player settings, close bandwidth-heavy apps, or restart your modem/router.",
     },
     {
         "source": "network-issues.html",
         "title": "Issue: Slow Streaming Speeds on Wi-Fi",
-        "text": "Issue: Slow Streaming Speeds on Wi-Fi\nSolution: Move closer to your Wi-Fi router or switch to a 5 GHz band or wired Ethernet connection. Disconnect unused devices consuming bandwidth, restart your router, and verify at least 5 Mbps for HD or 25 Mbps for 4K playback.",
-    },
-    {
-        "source": "account-billing-issues.html",
-        "title": "Issue: Unexpected Charge or Billing Discrepancy",
-        "text": "Issue: Unexpected Charge or Billing Discrepancy\nSolution: Review your Billing History in Account Settings to verify plan renewals or movie rentals. If a duplicate charge appears, contact MovieStream Support with the invoice ID for a refund review within 3-5 business days.",
-    },
-    {
-        "source": "subscription-login-issues.html",
-        "title": "Issue: Cannot Sign In or Forgot Password",
-        "text": "Issue: Cannot Sign In or Forgot Password\nSolution: Use the Reset Password link on the login page and check your spam folder for the reset email. Clear browser cookies, disable conflicting VPNs, and confirm your subscription status is active.",
-    },
-    {
-        "source": "device-compatibility-issues.html",
-        "title": "Issue: Smart TV App Crashes or Won't Load",
-        "text": "Issue: Smart TV App Crashes or Won't Load\nSolution: Update the MovieStream app and your TV firmware to the latest version. Power-cycle the TV by unplugging it for 60 seconds, then sign back into your MovieStream account.",
+        "text": "Issue: Slow Streaming Speeds on Wi-Fi\nSolution: Move closer to your Wi-Fi router, switch to 5 GHz or wired Ethernet, and verify at least 5 Mbps for HD or 25 Mbps for 4K playback.",
     },
 ]
 
+SUPPORTED_CHART_TYPES = (
+    "bar",
+    "horizontalBar",
+    "line",
+    "pie",
+    "doughnut",
+    "radar",
+    "polarArea",
+    "scatter",
+    "bubble",
+)
+
+
+def _json_safe(val):
+    if val is None or isinstance(val, (str, int, float, bool)):
+        return val
+    if isinstance(val, decimal.Decimal):
+        return float(val)
+    if isinstance(val, (datetime.datetime, datetime.date)):
+        return val.isoformat()
+    if hasattr(val, "read"):
+        try:
+            return val.read()
+        except Exception:
+            return str(val)
+    return str(val)
+
 
 def _find_support_dir() -> str:
-    candidates = [
+    for path in (
         os.environ.get("SUPPORT_SITE_DIR", ""),
         os.path.join(SCRIPT_DIR, "support-site"),
         os.path.join(SCRIPT_DIR, "..", "sql", "support-site"),
-    ]
-    for path in candidates:
+    ):
         if path and os.path.isdir(path):
             return os.path.abspath(path)
     return ""
 
 
 def _find_book_csv() -> str:
-    candidates = [
+    for path in (
         os.environ.get("BOOK_CSV_PATH", ""),
         os.path.join(SCRIPT_DIR, "movie_from_book.csv"),
         os.path.join(SCRIPT_DIR, "..", "sql", "data", "movie_from_book", "movie_from_book.csv"),
-    ]
-    for path in candidates:
+    ):
         if path and os.path.isfile(path):
             return os.path.abspath(path)
     return ""
 
 
-def _build_db() -> sqlite3.Connection:
+def _build_sample_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
-    cur.executescript(SCHEMA_DDL)
+    cur.executescript(SAMPLE_SCHEMA_DDL)
 
     cur.executemany(
         "INSERT INTO GENRE VALUES (?, ?)",
@@ -257,13 +265,7 @@ def _load_rag_chunks() -> list[dict]:
             for title, body in pairs:
                 clean_title = html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
                 clean_body = html.unescape(re.sub(r"<[^>]+>", "", body)).strip()
-                chunks.append(
-                    {
-                        "source": fname,
-                        "title": clean_title,
-                        "text": f"{clean_title}\n{clean_body}",
-                    }
-                )
+                chunks.append({"source": fname, "title": clean_title, "text": f"{clean_title}\n{clean_body}"})
     return chunks if chunks else list(FALLBACK_RAG_CHUNKS)
 
 
@@ -289,7 +291,7 @@ def _strip_sql_fences(sql: str) -> str:
     sql = sql.strip()
     sql = re.sub(r"^```(?:sql)?\s*", "", sql, flags=re.I)
     sql = re.sub(r"\s*```$", "", sql)
-    return sql.strip()
+    return sql.strip().rstrip(";").strip()
 
 
 def _strip_think(text: str) -> str:
@@ -301,17 +303,12 @@ def _strip_think(text: str) -> str:
     return cleaned.lstrip()
 
 
-SUPPORTED_CHART_TYPES = (
-    "bar",
-    "horizontalBar",
-    "line",
-    "pie",
-    "doughnut",
-    "radar",
-    "polarArea",
-    "scatter",
-    "bubble",
-)
+def _is_readonly_select(sql: str) -> bool:
+    s = sql.strip().upper()
+    if not (s.startswith("SELECT") or s.startswith("WITH")):
+        return False
+    forbidden = r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|MERGE|CREATE|GRANT|REVOKE|EXEC|EXECUTE|BEGIN|CALL)\b"
+    return not re.search(forbidden, s)
 
 
 def _normalize_chart_type(raw: str) -> str:
@@ -342,8 +339,7 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
     if len(keys) < 2:
         return None
 
-    str_keys = []
-    num_keys = []
+    str_keys, num_keys = [], []
     for k in keys:
         vals = [r.get(k) for r in rows if r.get(k) is not None]
         if not vals:
@@ -386,7 +382,6 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
     labels = [str(r.get(label_key, "")) for r in rows]
     values = [round(float(r.get(val_key, 0) or 0), 2) for r in rows]
 
-    # Build x/y/r series for scatter & bubble charts (gracefully falling back when <2-3 numeric cols)
     x_key = num_keys[0] if len(num_keys) >= 2 else label_key
     y_key = num_keys[1] if len(num_keys) >= 2 else val_key
     r_key = num_keys[2] if len(num_keys) >= 3 else y_key
@@ -431,40 +426,201 @@ def _detect_gpu() -> dict:
 
 
 class ApexSelectAIBackend:
-    def __init__(self, upstream_url: str, backend: str, model: str, api_key: str, thinking_mode: str = "off"):
+    def __init__(self, upstream_url: str, backend: str, model: str, api_key: str = "", thinking_mode: str = "off"):
         self.upstream_url = upstream_url.rstrip("/")
         self.backend = backend
         self.model = model
         self.api_key = api_key
+        self.thinking_mode = thinking_mode
         self.lock = threading.Lock()
-        self.conn = _build_db()
+        self.sample_conn = _build_sample_db()
         self.rag_chunks = _load_rag_chunks()
-        self.profile = {
-            "nl2sql_profile": "QWEN35_LOCAL",
-            "rag_profile": "SUPPORT_SITE",
-            "agent_team": "NL2SQL_DATA_RETRIEVAL_TEAM",
-            "provider_mode": "OpenAI-Compatible (Local GPU)",
-            "credential_name": "AI_CRED",
-            "model": model,
-            "embedding_model": "database:ALL_MINILM_L12_V2",
-            "temperature": 0.1,
-            "max_tokens": 512,
-            "thinking_mode": thinking_mode,
-            "comments": True,
-            "conversation": True,
+
+        # Optional live Oracle Database connection
+        self.oracle_conn = None
+        self.oracle_info = None  # {"user": ..., "dsn": ..., "schema_ddl": ..., "tables": [...]}
+
+        # Auto-connect to Oracle DB if env vars are provided at startup
+        if os.environ.get("ORACLE_USER") and os.environ.get("ORACLE_PASSWORD") and os.environ.get("ORACLE_DSN"):
+            try:
+                self.connect_oracle(
+                    user=os.environ["ORACLE_USER"],
+                    password=os.environ["ORACLE_PASSWORD"],
+                    dsn=os.environ["ORACLE_DSN"],
+                    wallet_dir=os.environ.get("ORACLE_WALLET_DIR", ""),
+                    wallet_password=os.environ.get("ORACLE_WALLET_PASSWORD", ""),
+                    schema=os.environ.get("ORACLE_SCHEMA", ""),
+                )
+            except Exception as e:
+                print(f"[oracle] Startup auto-connect skipped ({e})", flush=True)
+
+    # ------------------------------------------------------------------
+    # Real Oracle Database Connection (python-oracledb thin mode)
+    # ------------------------------------------------------------------
+    def _introspect_oracle_schema(self, conn, schema_owner: str) -> tuple[str, list[dict]]:
+        cur = conn.cursor()
+        owner = schema_owner.upper()
+        cur.execute(
+            """
+            SELECT t.table_name, c.column_name, c.data_type, cc.comments
+            FROM all_tables t
+            JOIN all_tab_columns c
+              ON t.owner = c.owner AND t.table_name = c.table_name
+            LEFT JOIN all_col_comments cc
+              ON c.owner = cc.owner AND c.table_name = cc.table_name AND c.column_name = cc.column_name
+            WHERE t.owner = :owner
+              AND t.table_name NOT LIKE 'BIN$%'
+            ORDER BY t.table_name, c.column_id
+            """,
+            {"owner": owner},
+        )
+        by_table: dict[str, list[tuple]] = {}
+        for tname, cname, dtype, comment in cur.fetchall():
+            by_table.setdefault(tname, []).append((cname, dtype, comment))
+
+        # Also include views in the schema
+        cur.execute(
+            """
+            SELECT v.view_name, c.column_name, c.data_type, cc.comments
+            FROM all_views v
+            JOIN all_tab_columns c
+              ON v.owner = c.owner AND v.view_name = c.table_name
+            LEFT JOIN all_col_comments cc
+              ON c.owner = cc.owner AND c.table_name = cc.table_name AND c.column_name = cc.column_name
+            WHERE v.owner = :owner
+            ORDER BY v.view_name, c.column_id
+            """,
+            {"owner": owner},
+        )
+        for vname, cname, dtype, comment in cur.fetchall():
+            by_table.setdefault(vname, []).append((cname, dtype, comment))
+
+        cur.close()
+
+        ddl_lines = []
+        tables_meta = []
+        for tname in sorted(by_table.keys())[:40]:
+            cols = by_table[tname]
+            col_defs = []
+            for cname, dtype, comment in cols:
+                c_str = f'    "{cname}" {dtype}'
+                if comment:
+                    c_str += f" -- {str(comment).strip()[:100]}"
+                col_defs.append(c_str)
+            ddl_lines.append(f'CREATE TABLE "{owner}"."{tname}" (\n' + ",\n".join(col_defs) + "\n);")
+            tables_meta.append({"name": tname, "owner": owner, "columns": [c[0] for c in cols]})
+
+        return "\n\n".join(ddl_lines), tables_meta
+
+    def connect_oracle(
+        self,
+        user: str,
+        password: str,
+        dsn: str,
+        wallet_dir: str = "",
+        wallet_password: str = "",
+        schema: str = "",
+    ) -> dict:
+        try:
+            import oracledb
+        except ImportError:
+            raise RuntimeError(
+                "Python package 'oracledb' is not installed. Run: pip install oracledb"
+            )
+
+        user = (user or "").strip()
+        dsn = (dsn or "").strip()
+        if not user or not password or not dsn:
+            raise ValueError("user, password, and dsn are required (e.g., host:1521/FREEPDB1).")
+
+        kwargs = {"user": user, "password": password, "dsn": dsn}
+        if wallet_dir and wallet_dir.strip():
+            wdir = wallet_dir.strip()
+            kwargs["config_dir"] = wdir
+            kwargs["wallet_location"] = wdir
+            if wallet_password:
+                kwargs["wallet_password"] = wallet_password
+
+        new_conn = oracledb.connect(**kwargs)
+        owner = (schema or user).strip().upper()
+        ddl, tables_meta = self._introspect_oracle_schema(new_conn, owner)
+
+        with self.lock:
+            if self.oracle_conn is not None:
+                try:
+                    self.oracle_conn.close()
+                except Exception:
+                    pass
+            self.oracle_conn = new_conn
+            self.oracle_info = {
+                "user": user,
+                "owner": owner,
+                "dsn": dsn,
+                "schema_ddl": ddl,
+                "tables": tables_meta,
+            }
+
+        return {
+            "connected": True,
+            "db_type": "oracle",
+            "user": user,
+            "owner": owner,
+            "dsn": dsn,
+            "table_count": len(tables_meta),
+            "tables": [t["name"] for t in tables_meta],
         }
 
-    def _call_llm(self, messages: list[dict], tools: list[dict] | None = None, temperature: float | None = None, max_tokens: int | None = None) -> tuple[dict, float]:
-        temp = self.profile["temperature"] if temperature is None else float(temperature)
-        mtok = self.profile["max_tokens"] if max_tokens is None else int(max_tokens)
+    def disconnect_oracle(self) -> dict:
+        with self.lock:
+            if self.oracle_conn is not None:
+                try:
+                    self.oracle_conn.close()
+                except Exception:
+                    pass
+            self.oracle_conn = None
+            self.oracle_info = None
+        return {"connected": False, "db_type": "sample_sqlite"}
+
+    def _active_dialect_and_schema(self) -> tuple[str, str, list[str]]:
+        if self.oracle_conn is not None and self.oracle_info is not None:
+            return (
+                "Oracle SQL (use FETCH FIRST N ROWS ONLY, never LIMIT)",
+                self.oracle_info["schema_ddl"] or f"-- No tables found in schema {self.oracle_info['owner']}",
+                [t["name"] for t in self.oracle_info["tables"]],
+            )
+        return ("SQLite SQL", SAMPLE_SCHEMA_DDL, list(SAMPLE_TABLES))
+
+    def _run_select(self, sql: str, max_rows: int = 100) -> list[dict]:
+        q = _strip_sql_fences(sql)
+        if not _is_readonly_select(q):
+            raise ValueError("Only read-only SELECT queries are permitted.")
+
+        with self.lock:
+            if self.oracle_conn is not None:
+                cur = self.oracle_conn.cursor()
+                try:
+                    cur.execute(q)
+                    cols = [d[0] for d in (cur.description or [])]
+                    raw_rows = cur.fetchmany(max_rows)
+                    return [{cols[i]: _json_safe(r[i]) for i in range(len(cols))} for r in raw_rows]
+                finally:
+                    cur.close()
+            else:
+                rows = self.sample_conn.execute(q).fetchmany(max_rows)
+                return [{k: _json_safe(r[k]) for k in r.keys()} for r in rows]
+
+    # ------------------------------------------------------------------
+    # LLM & RAG Helpers
+    # ------------------------------------------------------------------
+    def _call_llm(self, messages: list[dict], tools: list[dict] | None = None, temperature: float = 0.1, max_tokens: int = 512) -> tuple[dict, float]:
         payload = {
             "model": self.model,
             "messages": messages,
-            "temperature": temp,
-            "max_tokens": mtok,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
             "stream": False,
         }
-        if self.profile["thinking_mode"] == "off":
+        if self.thinking_mode == "off":
             if self.backend == "ollama":
                 payload["think"] = False
                 payload["reasoning_effort"] = "none"
@@ -489,7 +645,7 @@ class ApexSelectAIBackend:
             data = json.loads(resp.read().decode("utf-8"))
         dt = time.time() - t0
         msg = data["choices"][0]["message"]
-        if self.profile["thinking_mode"] == "off" and isinstance(msg.get("content"), str):
+        if self.thinking_mode == "off" and isinstance(msg.get("content"), str):
             msg["content"] = _strip_think(msg["content"])
         return msg, dt
 
@@ -519,87 +675,77 @@ class ApexSelectAIBackend:
         scored.sort(key=lambda x: x[0], reverse=True)
         return [{**c, "score": s} for s, c in scored[:top_k]]
 
+    # ------------------------------------------------------------------
+    # Public API Handlers
+    # ------------------------------------------------------------------
     def get_meta(self, host_header: str = "") -> dict:
-        tables = []
-        with self.lock:
-            for tbl in VALID_TABLES:
-                cnt = self.conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
-                cols = [r[1] for r in self.conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
-                tables.append({"name": tbl, "rows": cnt, "columns": cols})
+        if self.oracle_conn is not None and self.oracle_info is not None:
+            db_meta = {
+                "db_type": "oracle",
+                "label": f"Oracle DB ({self.oracle_info['owner']}@{self.oracle_info['dsn']})",
+                "user": self.oracle_info["user"],
+                "owner": self.oracle_info["owner"],
+                "dsn": self.oracle_info["dsn"],
+                "tables": self.oracle_info["tables"],
+            }
+        else:
+            tables = []
+            with self.lock:
+                for tbl in SAMPLE_TABLES:
+                    cnt = self.sample_conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+                    cols = [r[1] for r in self.sample_conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                    tables.append({"name": tbl, "rows": cnt, "columns": cols})
+            db_meta = {
+                "db_type": "sample_sqlite",
+                "label": "Sample DB (MovieStream)",
+                "tables": tables,
+            }
 
-        rag_sources = Counter(c["source"] for c in self.rag_chunks)
+        try:
+            import oracledb  # noqa: F401
+            oracledb_installed = True
+        except ImportError:
+            oracledb_installed = False
+
         return {
             "gpu": _detect_gpu(),
             "backend": self.backend,
+            "model": self.model,
             "host": host_header,
-            "profile": dict(self.profile),
-            "tables": tables,
-            "rag_summary": {
-                "total_chunks": len(self.rag_chunks),
-                "sources": [{"file": k, "chunks": v} for k, v in sorted(rag_sources.items())],
-            },
-            "agent_team": {
-                "team_name": "NL2SQL_DATA_RETRIEVAL_TEAM",
-                "agent_name": "ORACLE_AI_DATABASE_AGENT",
-                "task_name": "ORACLE_AI_DATABASE_TASK",
-                "profile_name": self.profile["nl2sql_profile"],
-                "tools": [
-                    {
-                        "name": "distinct_values_check",
-                        "description": "Discover valid categorical values in a MovieStream column before filtering.",
-                        "inputs": ["table_name", "column_name"],
-                    },
-                    {
-                        "name": "range_values_check",
-                        "description": "Inspect MIN and MAX boundaries for numeric or DATE columns.",
-                        "inputs": ["table_name", "column_name"],
-                    },
-                    {
-                        "name": "execute_sql",
-                        "description": "Execute read-only SQL queries against the MovieStream schema and return JSON rows.",
-                        "inputs": ["query"],
-                    },
-                    {
-                        "name": "generate_chart",
-                        "description": "Generate an interactive chart (bar, horizontalBar, line, pie, doughnut, radar, polarArea, scatter, bubble) from query results.",
-                        "inputs": ["chart_type", "title"],
-                    },
-                ],
-            },
+            "auth_required": bool(self.api_key),
+            "oracledb_installed": oracledb_installed,
+            "database": db_meta,
+            "rag_chunks": len(self.rag_chunks),
+            "supported_charts": list(SUPPORTED_CHART_TYPES),
         }
 
     def get_table_preview(self, table_name: str) -> dict:
-        tbl = (table_name or "").upper()
-        if tbl not in VALID_TABLES:
+        tbl = re.sub(r"[^A-Za-z0-9_$#]", "", (table_name or "").upper())
+        _, _, valid = self._active_dialect_and_schema()
+        if tbl not in valid:
             raise ValueError(f"Unknown table: {table_name}")
-        with self.lock:
-            cols = [dict(r) for r in self.conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
-            rows = [dict(r) for r in self.conn.execute(f"SELECT * FROM {tbl} LIMIT 25").fetchall()]
-        return {"table": tbl, "columns": cols, "rows": rows}
-
-    def get_rag_docs(self) -> dict:
-        return {"chunks": self.rag_chunks}
-
-    def update_profile(self, updates: dict) -> dict:
-        if "temperature" in updates:
-            self.profile["temperature"] = max(0.0, min(1.5, float(updates["temperature"])))
-        if "max_tokens" in updates:
-            self.profile["max_tokens"] = max(64, min(4096, int(updates["max_tokens"])))
-        if "thinking_mode" in updates and updates["thinking_mode"] in ("off", "on"):
-            self.profile["thinking_mode"] = updates["thinking_mode"]
-        return {"profile": dict(self.profile)}
+        if self.oracle_conn is not None and self.oracle_info is not None:
+            owner = self.oracle_info["owner"]
+            rows = self._run_select(f'SELECT * FROM "{owner}"."{tbl}" FETCH FIRST 20 ROWS ONLY', max_rows=20)
+        else:
+            rows = self._run_select(f'SELECT * FROM "{tbl}" LIMIT 20', max_rows=20)
+        return {"table": tbl, "rows": rows}
 
     def handle_chat(self, payload: dict) -> dict:
-        mode = (payload.get("mode") or "nl2sql").lower()
+        mode = (payload.get("mode") or "sql").lower()
+        if mode == "nl2sql":
+            mode = "sql"
         prompt = (payload.get("prompt") or "").strip()
         history = payload.get("history") or []
         if not prompt:
             raise ValueError("Prompt is required.")
 
         t_start = time.time()
+        dialect, schema_ddl, valid_tables = self._active_dialect_and_schema()
+        is_oracle = self.oracle_conn is not None
 
         if mode == "chat":
-            msgs = [{"role": "system", "content": "You are Ask Oracle Select AI Assistant running on Qwen3.5-9B. Be concise, accurate, and helpful."}]
+            msgs = [{"role": "system", "content": "You are a concise, helpful SQL and Oracle Database assistant running on local Qwen3.5-9B."}]
             for h in history[-6:]:
                 if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
                     msgs.append({"role": h["role"], "content": str(h["content"])[:2000]})
@@ -607,7 +753,6 @@ class ApexSelectAIBackend:
             msg, _ = self._call_llm(msgs)
             return {
                 "mode": "chat",
-                "profile_name": self.profile["nl2sql_profile"],
                 "model": self.model,
                 "answer": (msg.get("content") or "").strip(),
                 "latency_s": round(time.time() - t_start, 2),
@@ -618,68 +763,54 @@ class ApexSelectAIBackend:
             context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
             msg, _ = self._call_llm(
                 [
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are Ask Oracle MovieStream Support (Select AI RAG). "
-                            "Answer strictly from the retrieved support documentation below and cite the source filename."
-                        ),
-                    },
-                    {"role": "user", "content": f"Retrieved Support Docs:\n{context}\n\nQuestion: {prompt}"},
+                    {"role": "system", "content": "Answer strictly using the retrieved documentation below and cite the source filename."},
+                    {"role": "user", "content": f"Documentation:\n{context}\n\nQuestion: {prompt}"},
                 ]
             )
             return {
                 "mode": "rag",
-                "profile_name": self.profile["rag_profile"],
                 "model": self.model,
                 "answer": (msg.get("content") or "").strip(),
                 "sources": hits,
                 "latency_s": round(time.time() - t_start, 2),
             }
 
-        if mode == "nl2sql":
+        if mode == "sql":
             sql_prompt = (
-                "You are Oracle Select AI NL2SQL (SQLite dialect for the local MovieStream sandbox). "
-                "Generate a single read-only SELECT query using ONLY the tables and columns below. "
-                "Return ONLY raw SQL with no markdown fences and no explanation.\n\n"
-                f"{SCHEMA_DDL}\n\n"
+                f"Generate a single read-only SELECT query in {dialect} using ONLY the tables and columns below. "
+                "Return ONLY raw SQL with no markdown fences, no trailing semicolon, and no explanation.\n\n"
+                f"{schema_ddl}\n\n"
                 f"Question: {prompt}"
             )
             msg, _ = self._call_llm([{"role": "user", "content": sql_prompt}], temperature=0.0, max_tokens=256)
             sql = _strip_sql_fences(msg.get("content") or "")
 
-            rows = []
-            sql_error = None
+            rows, sql_error = [], None
             try:
-                if not sql.upper().lstrip().startswith("SELECT"):
-                    raise ValueError("Generated statement is not a read-only SELECT query.")
-                with self.lock:
-                    rows = [dict(r) for r in self.conn.execute(sql).fetchall()]
+                rows = self._run_select(sql, max_rows=100)
             except Exception as e:
                 sql_error = str(e)
 
             if sql_error:
-                answer = f"SQL execution returned an error: {sql_error}"
+                answer = f"SQL error: {sql_error}"
                 chart = None
             else:
                 nar_prompt = (
-                    f"User question: {prompt}\n"
-                    f"SQL executed: {sql}\n"
-                    f"Result rows (JSON): {json.dumps(rows[:30])}\n"
-                    "Write a clear, concise 1-3 sentence business summary strictly grounded in these rows."
+                    f"Question: {prompt}\nSQL: {sql}\nRows (JSON): {json.dumps(rows[:30])}\n"
+                    "Write a concise 1-2 sentence answer strictly grounded in these rows."
                 )
-                nmsg, _ = self._call_llm([{"role": "user", "content": nar_prompt}], max_tokens=220)
+                nmsg, _ = self._call_llm([{"role": "user", "content": nar_prompt}], max_tokens=200)
                 answer = (nmsg.get("content") or "").strip()
                 chart = _infer_chart(rows, prompt)
 
             return {
-                "mode": "nl2sql",
-                "profile_name": self.profile["nl2sql_profile"],
+                "mode": "sql",
                 "model": self.model,
+                "db_type": "oracle" if is_oracle else "sample_sqlite",
                 "answer": answer,
                 "sql": sql,
                 "sql_error": sql_error,
-                "rows": rows[:100],
+                "rows": rows,
                 "chart": chart,
                 "latency_s": round(time.time() - t_start, 2),
             }
@@ -690,13 +821,10 @@ class ApexSelectAIBackend:
                     "type": "function",
                     "function": {
                         "name": "distinct_values_check",
-                        "description": "List distinct values of a column in a MovieStream table.",
+                        "description": "List distinct values of a column in a database table.",
                         "parameters": {
                             "type": "object",
-                            "properties": {
-                                "table_name": {"type": "string"},
-                                "column_name": {"type": "string"},
-                            },
+                            "properties": {"table_name": {"type": "string"}, "column_name": {"type": "string"}},
                             "required": ["table_name", "column_name"],
                         },
                     },
@@ -705,13 +833,10 @@ class ApexSelectAIBackend:
                     "type": "function",
                     "function": {
                         "name": "range_values_check",
-                        "description": "Get MIN and MAX values of a numeric or date column in a MovieStream table.",
+                        "description": "Get MIN and MAX values of a numeric or date column.",
                         "parameters": {
                             "type": "object",
-                            "properties": {
-                                "table_name": {"type": "string"},
-                                "column_name": {"type": "string"},
-                            },
+                            "properties": {"table_name": {"type": "string"}, "column_name": {"type": "string"}},
                             "required": ["table_name", "column_name"],
                         },
                     },
@@ -720,7 +845,7 @@ class ApexSelectAIBackend:
                     "type": "function",
                     "function": {
                         "name": "execute_sql",
-                        "description": "Run a read-only SQLite SELECT query against the MovieStream database.",
+                        "description": f"Run a read-only {dialect} SELECT query and return JSON rows.",
                         "parameters": {
                             "type": "object",
                             "properties": {"query": {"type": "string"}},
@@ -736,10 +861,7 @@ class ApexSelectAIBackend:
                         "parameters": {
                             "type": "object",
                             "properties": {
-                                "chart_type": {
-                                    "type": "string",
-                                    "enum": list(SUPPORTED_CHART_TYPES),
-                                },
+                                "chart_type": {"type": "string", "enum": list(SUPPORTED_CHART_TYPES)},
                                 "title": {"type": "string"},
                             },
                             "required": ["chart_type"],
@@ -752,20 +874,18 @@ class ApexSelectAIBackend:
                 {
                     "role": "system",
                     "content": (
-                        "You are the Oracle AI Database Data Retrieval Agent (NL2SQL_DATA_RETRIEVAL_TEAM). "
-                        "Use the tools (distinct_values_check, range_values_check, execute_sql, generate_chart) to inspect and query "
-                        "the MovieStream database accurately, then provide a concise verified answer.\n"
-                        f"Schema:\n{SCHEMA_DDL}"
+                        f"You are a database analyst agent using {dialect}. Use the provided tools to inspect tables, "
+                        "run SELECT queries, and optionally configure charts, then answer concisely.\n"
+                        f"Schema:\n{schema_ddl}"
                     ),
                 },
                 {"role": "user", "content": prompt},
             ]
 
             tool_trace = []
-            last_sql = None
-            last_rows = []
-            chart_override_type = None
-            chart_override_title = None
+            last_sql, last_rows = None, []
+            chart_override_type, chart_override_title = None, None
+            valid_set = set(valid_tables)
 
             for step in range(1, 6):
                 msg, dt = self._call_llm(messages, tools=tools, temperature=0.0, max_tokens=384)
@@ -773,67 +893,52 @@ class ApexSelectAIBackend:
                 if not tcalls:
                     return {
                         "mode": "agent",
-                        "profile_name": self.profile["agent_team"],
                         "model": self.model,
+                        "db_type": "oracle" if is_oracle else "sample_sqlite",
                         "answer": (msg.get("content") or "").strip(),
                         "sql": last_sql,
-                        "rows": last_rows[:100],
+                        "rows": last_rows,
                         "chart": _infer_chart(last_rows, prompt, chart_override_type, chart_override_title) if last_rows else None,
                         "tool_trace": tool_trace,
                         "latency_s": round(time.time() - t_start, 2),
                     }
+
                 messages.append(msg)
                 for tc in tcalls:
                     fn = tc["function"]["name"]
                     raw_args = tc["function"].get("arguments", "{}")
                     args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
                     try:
-                        if fn == "distinct_values_check":
-                            tbl = str(args["table_name"]).upper()
-                            col = re.sub(r"[^A-Z0-9_]", "", str(args["column_name"]).upper())
-                            if tbl not in VALID_TABLES:
+                        if fn in ("distinct_values_check", "range_values_check"):
+                            tbl = re.sub(r"[^A-Za-z0-9_$#]", "", str(args["table_name"]).upper())
+                            col = re.sub(r"[^A-Za-z0-9_$#]", "", str(args["column_name"]).upper())
+                            if tbl not in valid_set:
                                 result_obj = {"error": f"Unknown table {tbl}"}
                             else:
-                                with self.lock:
-                                    vals = [r[0] for r in self.conn.execute(f"SELECT DISTINCT {col} FROM {tbl} ORDER BY 1").fetchall()]
-                                result_obj = {"table": tbl, "column": col, "distinct_values": vals}
-                        elif fn == "range_values_check":
-                            tbl = str(args["table_name"]).upper()
-                            col = re.sub(r"[^A-Z0-9_]", "", str(args["column_name"]).upper())
-                            if tbl not in VALID_TABLES:
-                                result_obj = {"error": f"Unknown table {tbl}"}
-                            else:
-                                with self.lock:
-                                    r = self.conn.execute(f"SELECT MIN({col}), MAX({col}) FROM {tbl}").fetchone()
-                                result_obj = {"table": tbl, "column": col, "min": r[0], "max": r[1]}
+                                table_ref = f'"{self.oracle_info["owner"]}"."{tbl}"' if is_oracle else f'"{tbl}"'
+                                if fn == "distinct_values_check":
+                                    lim = "FETCH FIRST 50 ROWS ONLY" if is_oracle else "LIMIT 50"
+                                    rows = self._run_select(f'SELECT DISTINCT "{col}" AS VAL FROM {table_ref} ORDER BY 1 {lim}')
+                                    result_obj = {"table": tbl, "column": col, "distinct_values": [r["VAL"] for r in rows]}
+                                else:
+                                    rows = self._run_select(f'SELECT MIN("{col}") AS MIN_VAL, MAX("{col}") AS MAX_VAL FROM {table_ref}')
+                                    r0 = rows[0] if rows else {}
+                                    result_obj = {"table": tbl, "column": col, "min": r0.get("MIN_VAL"), "max": r0.get("MAX_VAL")}
                         elif fn == "execute_sql":
-                            q = _strip_sql_fences(str(args["query"]))
-                            if not q.upper().startswith("SELECT"):
-                                result_obj = {"error": "Only read-only SELECT queries are permitted."}
-                            else:
-                                with self.lock:
-                                    rows = [dict(r) for r in self.conn.execute(q).fetchall()]
-                                last_sql = q
-                                last_rows = rows
-                                result_obj = {"rows": rows}
+                            rows = self._run_select(str(args["query"]), max_rows=100)
+                            last_sql = _strip_sql_fences(str(args["query"]))
+                            last_rows = rows
+                            result_obj = {"rows": rows}
                         elif fn == "generate_chart":
                             chart_override_type = _normalize_chart_type(str(args.get("chart_type", "bar")))
                             chart_override_title = args.get("title") or chart_override_title
-                            result_obj = {"status": "chart_configured", "chart_type": chart_override_type, "title": chart_override_title}
+                            result_obj = {"status": "chart_configured", "chart_type": chart_override_type}
                         else:
                             result_obj = {"error": f"Unknown tool {fn}"}
                     except Exception as e:
                         result_obj = {"error": str(e)}
 
-                    tool_trace.append(
-                        {
-                            "step": step,
-                            "tool": fn,
-                            "args": args,
-                            "result": result_obj,
-                            "latency_s": round(dt, 2),
-                        }
-                    )
+                    tool_trace.append({"step": step, "tool": fn, "args": args, "result": result_obj, "latency_s": round(dt, 2)})
                     messages.append(
                         {
                             "role": "tool",
@@ -845,11 +950,11 @@ class ApexSelectAIBackend:
 
             return {
                 "mode": "agent",
-                "profile_name": self.profile["agent_team"],
                 "model": self.model,
+                "db_type": "oracle" if is_oracle else "sample_sqlite",
                 "answer": "Agent reached maximum tool steps.",
                 "sql": last_sql,
-                "rows": last_rows[:100],
+                "rows": last_rows,
                 "chart": _infer_chart(last_rows, prompt, chart_override_type, chart_override_title) if last_rows else None,
                 "tool_trace": tool_trace,
                 "latency_s": round(time.time() - t_start, 2),

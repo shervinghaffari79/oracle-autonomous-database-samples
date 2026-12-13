@@ -3,1071 +3,456 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Ask Oracle Select AI Chatbot — Local Qwen3.5-9B</title>
+<title>Local SQL &amp; AI Assistant</title>
 <style>
   :root {
-    --oracle-red: #C74634;
-    --apex-blue: #1532B3;
-    --apex-blue-hover: #0F268E;
-    --bg-page: #F5F7FB;
-    --bg-sidebar: #FFFFFF;
-    --bg-card: #FFFFFF;
+    --accent: #1D4ED8;
+    --accent-hover: #1E40AF;
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
     --border: #E2E8F0;
     --border-strong: #CBD5E1;
-    --text-main: #0F172A;
-    --text-muted: #64748B;
-    --text-soft: #475569;
-    --pill-bg: #EEF2FF;
-    --pill-text: #1E3A8A;
-    --success: #16A34A;
+    --text: #0F172A;
+    --muted: #64748B;
+    --soft: #334155;
+    --green-bg: #F0FDF4;
+    --green-fg: #166534;
+    --green-bd: #BBF7D0;
     --danger: #DC2626;
-    --shadow-sm: 0 1px 2px rgba(15,23,42,.05);
-    --shadow-md: 0 6px 20px rgba(15,23,42,.08);
-    --radius: 12px;
-    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; font-family: var(--font-sans); color: var(--text-main); background: var(--bg-page); font-size: 14px; line-height: 1.5; }
-  button, input, select, textarea { font-family: inherit; }
+  html, body { height: 100%; margin: 0; font-family: var(--font); color: var(--text); background: var(--bg); font-size: 14px; line-height: 1.5; }
+  button, input, select { font-family: inherit; }
 
-  /* ---------------- LOGIN SCREEN (Ask Oracle APEX style) ---------------- */
-  #login-screen {
-    position: fixed; inset: 0; z-index: 50;
-    display: flex; align-items: center; justify-content: center; padding: 20px;
-    background:
-      repeating-linear-gradient(-18deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 80px, transparent 80px, transparent 160px),
-      linear-gradient(155deg, #1736B6 0%, #2D51D4 48%, #6D83DF 100%);
-  }
-  .login-card {
-    width: 100%; max-width: 410px;
-    background: rgba(255,255,255,0.82);
-    backdrop-filter: blur(18px);
-    border: 1px solid rgba(255,255,255,0.6);
-    border-radius: 10px;
-    padding: 36px 34px 32px;
-    box-shadow: 0 24px 60px rgba(10,25,85,0.28);
-    text-align: center;
-  }
-  .login-card h1 { font-size: 21px; font-weight: 700; margin: 14px 0 6px; color: #0B132B; }
-  .login-sub { font-size: 12.5px; color: #334155; margin: 0 0 22px; }
-  .login-field {
-    position: relative; margin-bottom: 12px; text-align: left;
-  }
-  .login-field input {
-    width: 100%; padding: 11px 12px 11px 36px;
-    border: 1px solid #CBD5E1; border-radius: 6px;
-    background: rgba(255,255,255,0.92); color: var(--text-main);
-    font-size: 13.5px; outline: none; transition: border-color .15s, box-shadow .15s;
-  }
-  .login-field input:focus { border-color: var(--apex-blue); box-shadow: 0 0 0 3px rgba(21,50,179,.15); }
-  .login-field svg {
-    position: absolute; left: 11px; top: 50%; transform: translateY(-50%);
-    width: 16px; height: 16px; color: #64748B; pointer-events: none;
-  }
-  .login-btn {
-    width: 100%; margin-top: 8px; padding: 11px;
-    background: var(--apex-blue); color: #fff; border: none; border-radius: 6px;
-    font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s;
-  }
-  .login-btn:hover { background: var(--apex-blue-hover); }
-  .login-btn:disabled { opacity: .65; cursor: wait; }
-  .login-err {
-    margin-top: 12px; padding: 9px 11px; border-radius: 6px;
-    background: #FEF2F2; border: 1px solid #FECACA; color: #B91C1C;
-    font-size: 12.5px; display: none; text-align: left;
-  }
-  .login-hint {
-    margin-top: 14px; font-size: 11.5px; color: #475569;
-  }
+  .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-  /* ---------------- MAIN APP SHELL ---------------- */
-  #app { display: none; height: 100vh; flex-direction: column; overflow: hidden; }
-  #app.visible { display: flex; }
+  /* Minimal Header */
+  .header {
+    height: 56px; flex: 0 0 56px; background: var(--card); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; padding: 0 20px; gap: 12px;
+  }
+  .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .title { font-size: 15.5px; font-weight: 700; white-space: nowrap; }
+  .model-tag {
+    font-size: 12px; font-family: var(--mono); color: var(--muted);
+    background: #F1F5F9; padding: 3px 8px; border-radius: 6px;
+  }
+  .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .db-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; background: #F1F5F9; color: var(--soft); border: 1px solid var(--border);
+    max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .db-badge.oracle { background: var(--green-bg); color: var(--green-fg); border-color: var(--green-bd); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #94A3B8; flex: 0 0 7px; }
+  .db-badge.oracle .dot { background: #16A34A; }
 
-  .topbar {
-    height: 54px; flex: 0 0 54px;
-    background: #FFFFFF; border-bottom: 1px solid var(--border);
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0 16px; gap: 12px; z-index: 20;
+  .btn {
+    padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border-strong);
+    background: var(--card); color: var(--text); font-size: 12.5px; font-weight: 600; cursor: pointer;
   }
-  .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-  .icon-btn {
-    width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border);
-    background: #F8FAFC; color: var(--text-main); cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center;
-  }
-  .icon-btn:hover { background: #EEF2F7; }
-  .brand-title {
-    display: flex; align-items: center; gap: 9px;
-    font-size: 15.5px; font-weight: 700; color: var(--text-main); white-space: nowrap;
-  }
-  .topbar-right { display: flex; align-items: center; gap: 10px; }
-  .gpu-chip {
-    display: inline-flex; align-items: center; gap: 7px;
-    padding: 4px 10px; border-radius: 999px;
-    background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534;
-    font-size: 12px; font-weight: 600; white-space: nowrap;
-  }
-  .gpu-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
-  .user-btn {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 10px; border-radius: 8px; border: 1px solid transparent;
-    background: transparent; color: var(--text-main); font-size: 13px; cursor: pointer;
-  }
-  .user-btn:hover { background: #F1F5F9; border-color: var(--border); }
+  .btn:hover { background: #F1F5F9; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { background: var(--accent-hover); }
 
-  .workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  /* Chat Canvas */
+  .chat-scroll { flex: 1; overflow-y: auto; padding: 24px 16px 16px; }
+  .container { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 
-  /* ---------------- SIDEBAR ---------------- */
-  .sidebar {
-    width: 248px; flex: 0 0 248px;
-    background: var(--bg-sidebar); border-right: 1px solid var(--border);
-    display: flex; flex-direction: column; overflow-y: auto; padding: 12px 10px;
-    transition: margin-left .2s ease;
+  .empty { text-align: center; padding: 36px 8px 12px; }
+  .empty h2 { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+  .empty p { color: var(--muted); margin: 0 0 22px; font-size: 13.5px; }
+  .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; text-align: left; }
+  .chip {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 14px; cursor: pointer; transition: border-color .15s;
   }
-  .sidebar.collapsed { margin-left: -248px; }
-  .nav-item {
-    width: 100%; display: flex; align-items: center; gap: 10px;
-    padding: 8px 10px; border-radius: 8px; border: none;
-    background: transparent; color: var(--text-main); font-size: 13.5px;
-    cursor: pointer; text-align: left; transition: background .12s;
-  }
-  .nav-item:hover { background: #F1F5F9; }
-  .nav-item.active { background: #EEF2FF; color: var(--apex-blue); font-weight: 600; }
-  .nav-item svg { width: 16px; height: 16px; flex: 0 0 16px; color: var(--text-soft); }
-  .nav-item.active svg { color: var(--apex-blue); }
-
-  .nav-section-label {
-    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
-    color: var(--text-muted); padding: 14px 10px 6px;
-  }
-  .sidebar-search {
-    margin: 4px 6px 6px; padding: 6px 9px; border-radius: 7px;
-    border: 1px solid var(--border); font-size: 12.5px; width: calc(100% - 12px);
-    display: none; outline: none;
-  }
-  .sidebar-search.open { display: block; }
-  .recent-list { display: flex; flex-direction: column; gap: 2px; }
-  .recent-item {
-    display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    padding: 7px 10px; border-radius: 7px; cursor: pointer;
-    font-size: 13px; color: var(--text-soft);
-  }
-  .recent-item:hover { background: #F1F5F9; color: var(--text-main); }
-  .recent-item.active { background: #EEF2FF; color: var(--apex-blue); font-weight: 600; }
-  .recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .recent-del {
-    opacity: 0; border: none; background: transparent; color: var(--text-muted);
-    cursor: pointer; padding: 2px 4px; border-radius: 4px; font-size: 12px;
-  }
-  .recent-item:hover .recent-del { opacity: 1; }
-  .recent-del:hover { color: var(--danger); background: #FEE2E2; }
-
-  /* ---------------- MAIN PANE VIEWS ---------------- */
-  .main-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; position: relative; }
-  .view { display: none; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
-  .view.active { display: flex; }
-
-  /* Chat View */
-  .chat-scroll {
-    flex: 1; overflow-y: auto; padding: 24px 24px 16px;
-    display: flex; flex-direction: column; gap: 18px;
-  }
-  .chat-inner { width: 100%; max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
-
-  .welcome-box {
-    margin: 26px auto 10px; max-width: 780px; text-align: center;
-  }
-  .welcome-box h2 { font-size: 22px; font-weight: 700; margin: 10px 0 6px; }
-  .welcome-box p { color: var(--text-muted); margin: 0 0 22px; font-size: 13.5px; }
-  .sample-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; text-align: left;
-  }
-  .sample-card {
-    background: #FFFFFF; border: 1px solid var(--border); border-radius: 10px;
-    padding: 13px 14px; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .1s;
-  }
-  .sample-card:hover { border-color: #93C5FD; box-shadow: var(--shadow-sm); transform: translateY(-1px); }
-  .sample-badge {
-    display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em;
-    padding: 2px 7px; border-radius: 999px; margin-bottom: 6px;
-    background: var(--pill-bg); color: var(--pill-text);
-  }
-  .sample-badge.rag { background: #ECFDF5; color: #065F46; }
-  .sample-badge.agent { background: #FEF3C7; color: #92400E; }
-  .sample-badge.chat { background: #F1F5F9; color: #334155; }
-  .sample-card div { font-size: 13px; font-weight: 500; color: var(--text-main); }
+  .chip:hover { border-color: #93C5FD; }
+  .chip small { display: block; font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; margin-bottom: 4px; }
+  .chip span { font-size: 13px; color: var(--text); font-weight: 500; }
 
   /* Messages */
   .msg-user {
-    align-self: flex-end; max-width: 78%;
-    background: var(--apex-blue); color: #fff;
-    padding: 10px 15px; border-radius: 16px 16px 4px 16px;
-    font-size: 14px; box-shadow: var(--shadow-sm);
-  }
-  .msg-user .msg-meta {
-    font-size: 10.5px; opacity: .82; margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em;
+    align-self: flex-end; max-width: 78%; background: var(--accent); color: #fff;
+    padding: 10px 14px; border-radius: 14px 14px 4px 14px;
   }
   .msg-ai {
-    width: 100%; background: #FFFFFF; border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm);
+    width: 100%; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; padding: 15px 17px;
   }
-  .msg-ai-answer { font-size: 14px; color: var(--text-main); white-space: pre-wrap; }
-  .msg-ai-error { color: var(--danger); background: #FEF2F2; border: 1px solid #FECACA; padding: 10px 12px; border-radius: 8px; margin-top: 8px; font-size: 13px; }
+  .msg-answer { white-space: pre-wrap; }
+  .msg-err {
+    margin-top: 8px; padding: 9px 11px; border-radius: 7px;
+    background: #FEF2F2; border: 1px solid #FECACA; color: var(--danger); font-size: 12.5px;
+  }
 
-  /* Chart Card (Ask Oracle APEX style) */
-  .chart-card {
-    margin-top: 14px; border: 1px solid var(--border); border-radius: 10px;
-    overflow: hidden; background: #FFFFFF;
-  }
-  .chart-header {
+  /* Chart Card */
+  .chart-card { margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+  .chart-bar {
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-    padding: 9px 13px; background: #F8FAFC; border-bottom: 1px solid var(--border);
+    padding: 8px 12px; background: #F8FAFC; border-bottom: 1px solid var(--border);
   }
-  .chart-title { font-size: 13px; font-weight: 700; color: #1E3A8A; }
-  .chart-controls { display: flex; align-items: center; gap: 5px; }
-  .mini-btn {
+  .chart-title { font-size: 13px; font-weight: 700; color: var(--soft); }
+  .chart-ctrls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .mini {
     padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border-strong);
-    background: #FFFFFF; color: var(--text-soft); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    background: #fff; color: var(--soft); font-size: 11.5px; font-weight: 600; cursor: pointer;
   }
-  .mini-btn:hover { background: #F1F5F9; color: var(--text-main); }
-  .mini-btn.active { background: var(--apex-blue); color: #fff; border-color: var(--apex-blue); }
-  .chart-canvas-wrap { padding: 12px; width: 100%; overflow-x: auto; }
-  .chart-canvas-wrap canvas { display: block; width: 100%; }
+  .mini:hover { background: #F1F5F9; }
+  .chart-body { padding: 10px; width: 100%; overflow-x: auto; }
+  .chart-body canvas { display: block; width: 100%; }
 
-  /* Results Table */
-  .table-wrap {
-    margin-top: 12px; border: 1px solid var(--border); border-radius: 8px;
-    overflow: auto; max-height: 270px;
-  }
-  table.data-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  table.data-tbl th {
-    position: sticky; top: 0; background: #F8FAFC; color: var(--text-soft);
-    text-align: left; padding: 8px 11px; border-bottom: 1px solid var(--border);
-    font-weight: 700; white-space: nowrap;
-  }
-  table.data-tbl td {
-    padding: 7px 11px; border-bottom: 1px solid #F1F5F9; color: var(--text-main);
-  }
-  table.data-tbl tr:hover td { background: #F8FAFC; }
+  /* Data Table */
+  .tbl-wrap { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; overflow: auto; max-height: 260px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { position: sticky; top: 0; background: #F8FAFC; text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); color: var(--soft); white-space: nowrap; }
+  td { padding: 6px 10px; border-bottom: 1px solid #F1F5F9; }
 
-  /* Code View / Trace / RAG Sources Drawer */
-  .code-drawer {
-    display: none; margin-top: 12px; padding: 12px 14px;
-    background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px;
+  /* Collapsible SQL / Tool Trace */
+  .details-box { display: none; margin-top: 10px; padding: 11px 12px; background: #F8FAFC; border: 1px solid var(--border); border-radius: 8px; }
+  .details-box.open { display: block; }
+  .details-box h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: var(--muted); }
+  pre.code {
+    margin: 0 0 8px; padding: 9px 11px; border-radius: 6px; background: #0F172A; color: #E2E8F0;
+    font-family: var(--mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap;
   }
-  .code-drawer.open { display: block; }
-  .code-drawer h4 { margin: 0 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
-  .code-block {
-    margin: 0 0 10px; padding: 10px 12px; border-radius: 7px;
-    background: #0F172A; color: #E2E8F0; font-family: var(--font-mono);
-    font-size: 12px; overflow-x: auto; white-space: pre-wrap;
-  }
-  .source-item {
-    background: #FFFFFF; border: 1px solid var(--border); border-radius: 7px;
-    padding: 9px 11px; margin-bottom: 8px; font-size: 12.5px;
-  }
-  .source-head { display: flex; justify-content: space-between; font-weight: 700; color: #1E3A8A; margin-bottom: 4px; }
+  .trace-row { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px; font-size: 12px; }
 
-  /* Action Bar (faithful to Ask Oracle APEX screenshot) */
-  .msg-actions {
-    margin-top: 12px; padding-top: 9px; border-top: 1px solid #F1F5F9;
+  .msg-foot {
+    margin-top: 10px; padding-top: 8px; border-top: 1px solid #F1F5F9;
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    font-size: 12px; color: var(--muted);
   }
-  .action-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .act-btn {
-    display: inline-flex; align-items: center; gap: 5px;
-    padding: 4px 8px; border-radius: 6px; border: 1px solid transparent;
-    background: transparent; color: var(--text-soft); font-size: 12px; cursor: pointer;
+  .foot-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .link-btn {
+    border: none; background: transparent; color: var(--soft); font-size: 12px; font-weight: 600;
+    cursor: pointer; padding: 3px 6px; border-radius: 5px;
   }
-  .act-btn:hover { background: #F1F5F9; border-color: var(--border); color: var(--text-main); }
-  .act-btn.active { background: #EEF2FF; color: var(--apex-blue); border-color: #C7D2FE; font-weight: 600; }
-  .profile-tag {
-    font-size: 11.5px; font-weight: 600; font-style: italic;
-    color: #3B82F6; letter-spacing: .02em;
-  }
+  .link-btn:hover { background: #F1F5F9; color: var(--text); }
 
-  /* Bottom Prompt Composer (Ask Oracle APEX style) */
-  .composer-area {
-    flex: 0 0 auto; padding: 10px 24px 12px;
-    background: linear-gradient(180deg, rgba(245,247,251,0) 0%, var(--bg-page) 28%);
+  /* Prompt Bar */
+  .composer { flex: 0 0 auto; padding: 10px 16px 14px; background: var(--bg); border-top: 1px solid var(--border); }
+  .composer-box {
+    max-width: 880px; margin: 0 auto; display: flex; align-items: center; gap: 8px;
+    background: var(--card); border: 1px solid var(--border-strong); border-radius: 999px;
+    padding: 6px 8px 6px 10px;
   }
-  .composer-inner { max-width: 920px; margin: 0 auto; }
-  .composer-pill {
-    display: flex; align-items: center; gap: 10px;
-    background: #FFFFFF; border: 1px solid var(--border-strong);
-    border-radius: 999px; padding: 7px 10px 7px 12px;
-    box-shadow: 0 2px 10px rgba(15,23,42,.05);
+  .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29,78,216,.12); }
+  .mode-sel {
+    border: 1px solid var(--border); background: #F1F5F9; border-radius: 999px;
+    padding: 5px 10px; font-size: 12px; font-weight: 700; color: var(--text); cursor: pointer; outline: none;
   }
-  .composer-pill:focus-within { border-color: var(--apex-blue); box-shadow: 0 0 0 3px rgba(21,50,179,.12); }
-  .mode-select {
-    border: 1px solid var(--border); background: #F1F5F9; color: var(--text-main);
-    border-radius: 999px; padding: 5px 10px; font-size: 12px; font-weight: 700;
-    cursor: pointer; outline: none;
-  }
-  .prompt-input {
-    flex: 1; border: none; outline: none; font-size: 14px;
-    background: transparent; color: var(--text-main); min-width: 0;
-  }
+  .prompt-in { flex: 1; border: none; outline: none; font-size: 14px; background: transparent; min-width: 0; }
   .send-btn {
-    width: 34px; height: 34px; border-radius: 50%; border: none;
-    background: var(--apex-blue); color: #fff; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px;
+    width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--accent); color: #fff;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 34px;
   }
-  .send-btn:hover { background: var(--apex-blue-hover); }
   .send-btn:disabled { background: #CBD5E1; cursor: not-allowed; }
-  .composer-footer {
-    margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
-    flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-muted);
-  }
-  .team-bar { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-main); }
-  .team-bar select {
-    padding: 5px 10px; border-radius: 7px; border: 1px solid var(--border-strong);
-    background: #FFFFFF; font-size: 12.5px; color: var(--text-main);
-  }
 
-  /* ---------------- SETTINGS / PROFILE / AGENT / SCHEMA VIEWS ---------------- */
-  .page-scroll { flex: 1; overflow-y: auto; padding: 24px; }
-  .page-container { max-width: 1040px; margin: 0 auto; }
-  .page-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
-  .page-head h2 { margin: 0 0 4px; font-size: 21px; font-weight: 700; }
-  .page-head p { margin: 0; color: var(--text-muted); font-size: 13px; }
-  .panel {
-    background: #FFFFFF; border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow-sm);
+  /* Modal (Connect Oracle DB & Optional API Key) */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(15,23,42,.45); display: none;
+    align-items: center; justify-content: center; padding: 16px; z-index: 50;
   }
-  .panel-title { font-size: 15px; font-weight: 700; margin: 0 0 4px; }
-  .panel-sub { font-size: 12.5px; color: var(--text-muted); margin: 0 0 16px; }
-  .attr-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: 100%; max-width: 460px; background: var(--card); border-radius: 12px;
+    padding: 22px 24px; box-shadow: 0 20px 50px rgba(15,23,42,.22);
   }
-  .attr-card {
-    border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; background: #FAFCFF;
+  .modal h3 { margin: 0 0 4px; font-size: 17px; }
+  .modal p { margin: 0 0 16px; font-size: 12.5px; color: var(--muted); }
+  .field { margin-bottom: 11px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--soft); margin-bottom: 4px; }
+  .field input {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong);
+    border-radius: 7px; font-size: 13px; outline: none;
   }
-  .attr-card label {
-    display: block; font-size: 11.5px; font-weight: 700; color: var(--text-soft); margin-bottom: 6px;
-  }
-  .attr-card input, .attr-card select {
-    width: 100%; padding: 7px 9px; border: 1px solid var(--border-strong);
-    border-radius: 6px; background: #FFFFFF; font-size: 13px; color: var(--text-main);
-  }
-  .attr-card input[readonly] { background: #F8FAFC; color: var(--text-soft); }
-  .primary-btn {
-    padding: 8px 15px; border-radius: 7px; border: none;
-    background: var(--apex-blue); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
-  }
-  .primary-btn:hover { background: var(--apex-blue-hover); }
-  .secondary-btn {
-    padding: 7px 13px; border-radius: 7px; border: 1px solid var(--border-strong);
-    background: #FFFFFF; color: var(--text-main); font-size: 13px; font-weight: 600; cursor: pointer;
-  }
-  .secondary-btn:hover { background: #F1F5F9; }
+  .field input:focus { border-color: var(--accent); }
+  .modal-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 16px; }
+  .modal-msg { margin-top: 10px; font-size: 12.5px; display: none; padding: 8px 10px; border-radius: 7px; }
+  .modal-msg.err { display: block; background: #FEF2F2; color: var(--danger); border: 1px solid #FECACA; }
+  .modal-msg.ok { display: block; background: var(--green-bg); color: var(--green-fg); border: 1px solid var(--green-bd); }
 
-  .agent-flow {
-    display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
-    padding: 14px; background: #F8FAFC; border-radius: 9px; border: 1px solid var(--border);
-    margin-bottom: 14px; font-size: 13px; font-weight: 600;
-  }
-  .flow-node {
-    padding: 7px 12px; border-radius: 8px; background: #FFFFFF; border: 1px solid #BFDBFE; color: #1E3A8A;
-  }
-  .tool-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-  .tool-card {
-    border: 1px solid var(--border); border-radius: 9px; padding: 13px; background: #FFFFFF;
-  }
-  .tool-card h4 { margin: 0 0 5px; font-size: 13.5px; font-family: var(--font-mono); color: var(--apex-blue); }
-  .tool-card p { margin: 0 0 8px; font-size: 12.5px; color: var(--text-soft); }
-  .tool-params { font-size: 11.5px; font-family: var(--font-mono); color: var(--text-muted); }
-
-  .tab-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
   .spinner {
     display: inline-block; width: 14px; height: 14px; border: 2px solid #CBD5E1;
-    border-top-color: var(--apex-blue); border-radius: 50%; animation: spin .7s linear infinite;
+    border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
-
-  @media (max-width: 780px) {
-    .sidebar { position: fixed; top: 54px; bottom: 0; left: 0; z-index: 30; box-shadow: var(--shadow-md); }
-    .gpu-chip { display: none; }
-    .chat-scroll, .composer-area, .page-scroll { padding-left: 12px; padding-right: 12px; }
-  }
 </style>
 </head>
 <body>
-
-<!-- LOGIN SCREEN -->
-<div id="login-screen">
-  <form class="login-card" id="login-form">
-    <svg width="48" height="30" viewBox="0 0 48 30" fill="none" aria-label="Oracle">
-      <rect x="3" y="3" width="42" height="24" rx="12" stroke="#C74634" stroke-width="5.2" />
-    </svg>
-    <h1>Ask Oracle Select AI</h1>
-    <p class="login-sub">Live Local LLM Edition · Qwen3.5-9B GPU Server</p>
-    <div class="login-field">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      <input id="login-user" type="text" value="askoracleadmin" placeholder="Username" required />
+<div class="app">
+  <header class="header">
+    <div class="header-left">
+      <div class="title">Local SQL &amp; AI Assistant</div>
+      <span class="model-tag" id="model-tag">qwen3.5:9b</span>
     </div>
-    <div class="login-field">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-      <input id="login-key" type="password" placeholder="Session Bearer API Key (sk-local-...)" required autocomplete="off" />
-    </div>
-    <button class="login-btn" id="login-btn" type="submit">Sign In</button>
-    <div class="login-err" id="login-err"></div>
-    <div class="login-hint">Enter the session <code>API_KEY</code> printed by <code>server_setup.sh</code> / <code>deploy_colab.sh</code>.</div>
-  </form>
-</div>
-
-<!-- MAIN APP -->
-<div id="app">
-  <header class="topbar">
-    <div class="topbar-left">
-      <button class="icon-btn" id="toggle-sidebar" title="Toggle Sidebar" aria-label="Toggle Sidebar">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-      </button>
-      <div class="brand-title">
-        <svg width="28" height="18" viewBox="0 0 48 30" fill="none">
-          <rect x="3" y="3" width="42" height="24" rx="12" stroke="#C74634" stroke-width="5.5" />
-        </svg>
-        Ask Oracle Select AI Chatbot
-      </div>
-    </div>
-    <div class="topbar-right">
-      <div class="gpu-chip" id="gpu-chip"><span class="gpu-dot"></span><span id="gpu-text">Connecting...</span></div>
-      <button class="user-btn" id="logout-btn" title="Sign Out">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span id="user-label">askoracleadmin</span>
-        <span style="color:#94A3B8">· Sign out</span>
-      </button>
+    <div class="header-right">
+      <span class="db-badge" id="db-badge"><span class="dot"></span><span id="db-label">Sample DB</span></span>
+      <button class="btn primary" id="open-db-btn">Connect Oracle DB</button>
+      <button class="btn" id="clear-btn">Clear</button>
     </div>
   </header>
 
-  <div class="workspace">
-    <!-- SIDEBAR -->
-    <aside class="sidebar" id="sidebar">
-      <button class="nav-item" id="btn-new-chat">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-        New chat
-      </button>
-      <button class="nav-item" id="btn-search-toggle">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        Search chats
-      </button>
-      <input class="sidebar-search" id="chat-search-input" type="text" placeholder="Filter recent chats..." />
-      <button class="nav-item" id="btn-delete-chats">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-        Delete chats
-      </button>
+  <main class="chat-scroll" id="chat-scroll">
+    <div class="container" id="chat-container"></div>
+  </main>
 
-      <div class="nav-section-label">Select AI</div>
-      <button class="nav-item active" data-view="chat">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        Chat Workspace
+  <footer class="composer">
+    <form class="composer-box" id="chat-form">
+      <select class="mode-sel" id="mode-sel" aria-label="Mode">
+        <option value="sql">SQL</option>
+        <option value="agent">Agent</option>
+        <option value="chat">Chat</option>
+        <option value="rag">Docs</option>
+      </select>
+      <input class="prompt-in" id="prompt-in" type="text" placeholder="Ask a question about your database..." autocomplete="off" />
+      <button class="send-btn" id="send-btn" type="submit" aria-label="Send">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
       </button>
-      <button class="nav-item" data-view="agents">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        Agent Builder
-      </button>
-      <button class="nav-item" data-view="profile">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
-        AI Profile Builder
-      </button>
-      <button class="nav-item" data-view="explorer">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-        Schema &amp; RAG Data
-      </button>
+    </form>
+  </footer>
+</div>
 
-      <div class="nav-section-label">Recents</div>
-      <div class="recent-list" id="recent-list"></div>
-    </aside>
+<!-- Connect Real Oracle Database Modal -->
+<div class="modal-bg" id="db-modal">
+  <form class="modal" id="db-form">
+    <h3>Connect to Oracle Database</h3>
+    <p>Uses Python <code>oracledb</code> thin mode (no Oracle Instant Client required). Works with Oracle 19c, 21c, 23ai/26ai, Express, or Autonomous Database.</p>
+    <div class="field">
+      <label>Username</label>
+      <input id="ora-user" type="text" placeholder="e.g. HR or MOVIESTREAM" required />
+    </div>
+    <div class="field">
+      <label>Password</label>
+      <input id="ora-pass" type="password" placeholder="Database password" required />
+    </div>
+    <div class="field">
+      <label>DSN / Host:Port/Service Name</label>
+      <input id="ora-dsn" type="text" placeholder="e.g. 192.168.1.50:1521/FREEPDB1 or myadb_high" required />
+    </div>
+    <div class="field">
+      <label>Schema Owner (optional — defaults to Username)</label>
+      <input id="ora-schema" type="text" placeholder="Leave blank to use Username" />
+    </div>
+    <div class="field">
+      <label>Wallet Directory (optional — only for mTLS Autonomous DB)</label>
+      <input id="ora-wallet" type="text" placeholder="e.g. C:\oracle\wallet" />
+    </div>
+    <div class="modal-msg" id="db-msg"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="db-disconnect-btn" style="display:none;">Use Sample DB</button>
+      <div style="display:flex;gap:8px;margin-left:auto;">
+        <button type="button" class="btn" id="db-cancel-btn">Cancel</button>
+        <button type="submit" class="btn primary" id="db-connect-btn">Connect</button>
+      </div>
+    </div>
+  </form>
+</div>
 
-    <!-- MAIN CONTENT -->
-    <main class="main-pane">
-      <!-- CHAT VIEW -->
-      <section class="view active" id="view-chat">
-        <div class="chat-scroll" id="chat-scroll">
-          <div class="chat-inner" id="chat-inner"></div>
-        </div>
-        <div class="composer-area">
-          <div class="composer-inner">
-            <form class="composer-pill" id="chat-form">
-              <select class="mode-select" id="mode-select" aria-label="Select AI Mode">
-                <option value="nl2sql">NL2SQL</option>
-                <option value="agent">AGENT</option>
-                <option value="rag">RAG</option>
-                <option value="chat">CHAT</option>
-              </select>
-              <input class="prompt-input" id="prompt-input" type="text" placeholder="Ask Question (e.g. Show total sales by genre as a chart)..." autocomplete="off" />
-              <button class="send-btn" id="send-btn" type="submit" title="Send" aria-label="Send">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
-              </button>
-            </form>
-            <div class="composer-footer">
-              <span>AI models can make mistakes. Verify responses.</span>
-              <div class="team-bar">
-                <span id="active-target-label">Active Profile:</span>
-                <select id="active-target-select">
-                  <option value="nl2sql">QWEN35_LOCAL (NL2SQL)</option>
-                  <option value="agent">NL2SQL_DATA_RETRIEVAL_TEAM</option>
-                  <option value="rag">SUPPORT_SITE (RAG)</option>
-                  <option value="chat">QWEN35_LOCAL (Direct Chat)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- AI PROFILE BUILDER VIEW (matches nl2sql_profile.png) -->
-      <section class="view" id="view-profile">
-        <div class="page-scroll">
-          <div class="page-container">
-            <div class="page-head">
-              <div>
-                <h2>AI Profile (NL2SQL &amp; RAG)</h2>
-                <p>Manage local OpenAI-compatible Select AI profile attributes and runtime settings.</p>
-              </div>
-              <button class="primary-btn" id="save-profile-btn">Save Runtime Settings</button>
-            </div>
-            <div class="panel">
-              <div class="panel-title">Profile Summary Card</div>
-              <div class="panel-sub">Active profile bound to your live local Qwen3.5-9B GPU server.</div>
-              <div class="attr-grid" id="profile-grid"></div>
-              <div id="profile-save-msg" style="margin-top:10px;font-size:12.5px;color:var(--success);display:none;"></div>
-            </div>
-            <div class="panel">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <div>
-                  <div class="panel-title">Oracle Autonomous Database SQL Equivalent</div>
-                  <div class="panel-sub" style="margin:0;">Run in ADB to bind this exact live GPU server to <code>DBMS_CLOUD_AI</code>.</div>
-                </div>
-                <button class="secondary-btn" id="copy-profile-sql">Copy SQL</button>
-              </div>
-              <pre class="code-block" id="profile-sql-code"></pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- AGENT BUILDER VIEW -->
-      <section class="view" id="view-agents">
-        <div class="page-scroll">
-          <div class="page-container">
-            <div class="page-head">
-              <div>
-                <h2>Select AI Agent Builder &amp; Prebuilt Agents</h2>
-                <p>Inspect the active ReAct agent team and registered database tools powered by Qwen3.5-9B.</p>
-              </div>
-              <button class="primary-btn" id="launch-agent-btn">Test Agent in Chat</button>
-            </div>
-            <div class="panel">
-              <div class="panel-title">Agent Team Map — <code>NL2SQL_DATA_RETRIEVAL_TEAM</code></div>
-              <div class="panel-sub">Execution flow inside Select AI Agent Framework</div>
-              <div class="agent-flow">
-                <div class="flow-node">User Prompt</div> →
-                <div class="flow-node">NL2SQL_DATA_RETRIEVAL_TEAM</div> →
-                <div class="flow-node">ORACLE_AI_DATABASE_AGENT (qwen3.5:9b)</div> →
-                <div class="flow-node">MovieStream DB Tools</div> →
-                <div class="flow-node">Verified Answer + Chart</div>
-              </div>
-              <div class="tool-cards" id="agent-tools-grid"></div>
-            </div>
-            <div class="panel">
-              <div class="panel-title">Prebuilt Agent Quick Launchers</div>
-              <div class="panel-sub">Click any template to run a live multi-step workflow immediately.</div>
-              <div class="sample-grid" id="prebuilt-agents-grid"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- SCHEMA & RAG EXPLORER VIEW -->
-      <section class="view" id="view-explorer">
-        <div class="page-scroll">
-          <div class="page-container">
-            <div class="page-head">
-              <div>
-                <h2>MovieStream Schema &amp; RAG Knowledge Base</h2>
-                <p>Inspect live sample tables and the 50 indexed support-site HTML chunks backing NL2SQL, Agents, and RAG.</p>
-              </div>
-            </div>
-            <div class="panel">
-              <div class="panel-title">Sample Database Tables</div>
-              <div class="panel-sub">Select a table to preview its live rows.</div>
-              <div class="tab-strip" id="table-tabs"></div>
-              <div class="table-wrap" id="table-preview-wrap"></div>
-            </div>
-            <div class="panel">
-              <div class="panel-title">RAG Vector Index Chunks (<code>select-ai/sql/support-site/*.html</code>)</div>
-              <div class="panel-sub" id="rag-summary-sub">Loading indexed support chunks...</div>
-              <div id="rag-chunks-list" style="max-height:340px;overflow-y:auto;"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
+<!-- Optional API Key Modal (ONLY shown if server was started with API_KEY set) -->
+<div class="modal-bg" id="key-modal">
+  <form class="modal" id="key-form">
+    <h3>API Key Required</h3>
+    <p>This server was started with an <code>API_KEY</code>. Enter it below to continue.</p>
+    <div class="field">
+      <label>Bearer API Key</label>
+      <input id="key-input" type="password" placeholder="Enter API key" required />
+    </div>
+    <div class="modal-msg" id="key-msg"></div>
+    <div class="modal-actions">
+      <button type="submit" class="btn primary" style="margin-left:auto;">Continue</button>
+    </div>
+  </form>
 </div>
 
 <script>
-const PALETTE = ['#3B82F6', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#06B6D4', '#EC4899', '#84CC16'];
-
-const SAMPLES = [
-  { mode: 'nl2sql', badge: 'NL2SQL + Chart', cls: '', prompt: 'Show total sales by genre as a bar chart' },
-  { mode: 'nl2sql', badge: 'NL2SQL Join', cls: '', prompt: 'What are total streams and revenue by movie for Tom Hanks movies?' },
-  { mode: 'rag', badge: 'RAG Support', cls: 'rag', prompt: 'George Clooney lips are moving but I can not hear him' },
-  { mode: 'agent', badge: 'ReAct Agent', cls: 'agent', prompt: 'Check the date range of streams and show a donut chart of total sales by genre' },
-  { mode: 'nl2sql', badge: 'Books Dataset', cls: '', prompt: 'List movies adapted from books released in 2021 with their book publication year' },
-  { mode: 'chat', badge: 'Direct Chat', cls: 'chat', prompt: 'Explain how Oracle Select AI uses provider_endpoint with a local Qwen3.5-9B server in 3 bullet points' }
-];
+const PALETTE = ['#2563EB', '#F59E0B', '#10B981', '#8B5CF6', '#EF4444', '#06B6D4', '#EC4899', '#84CC16'];
 
 let state = {
-  apiKey: sessionStorage.getItem('ao_api_key') || '',
-  username: sessionStorage.getItem('ao_user') || 'askoracleadmin',
+  apiKey: sessionStorage.getItem('local_llm_key') || '',
   meta: null,
-  chats: JSON.parse(localStorage.getItem('ao_chats') || '[]'),
-  activeChatId: null,
+  messages: [],
   busy: false
 };
 
-// Support optional #key=... auto-fill (immediately stripped from URL bar)
-if (location.hash && location.hash.startsWith('#key=')) {
-  const k = decodeURIComponent(location.hash.slice(5));
-  history.replaceState(null, '', location.pathname);
-  document.getElementById('login-key').value = k;
-}
-
-function saveChats() {
-  localStorage.setItem('ao_chats', JSON.stringify(state.chats.slice(0, 30)));
-}
-
-function getActiveChat() {
-  return state.chats.find(c => c.id === state.activeChatId) || null;
-}
-
-function createNewChat() {
-  const id = 'c_' + Date.now();
-  const chat = { id, title: 'New conversation', messages: [], created: Date.now() };
-  state.chats.unshift(chat);
-  state.activeChatId = id;
-  saveChats();
-  renderRecents();
-  renderChat();
-  switchView('chat');
-}
-
 async function apiFetch(path, opts = {}) {
-  const headers = Object.assign({ 'Authorization': 'Bearer ' + state.apiKey }, opts.headers || {});
+  const headers = Object.assign({}, opts.headers || {});
+  if (state.apiKey) headers['Authorization'] = 'Bearer ' + state.apiKey;
   if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + res.status));
+  if (res.status === 401) {
+    document.getElementById('key-modal').classList.add('open');
+    throw new Error('API key required');
   }
+  if (!res.ok) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + res.status));
   return data;
 }
 
-/* ---------------- AUTH ---------------- */
-async function tryLogin(user, key) {
-  state.username = user || 'askoracleadmin';
-  state.apiKey = key.trim();
+async function loadMeta() {
   const meta = await apiFetch('/api/ui/meta');
   state.meta = meta;
-  sessionStorage.setItem('ao_api_key', state.apiKey);
-  sessionStorage.setItem('ao_user', state.username);
-  document.getElementById('login-screen').style.display = 'none';
-  document.getElementById('app').classList.add('visible');
-  document.getElementById('user-label').textContent = state.username;
-  renderMeta();
-  if (!state.chats.length) createNewChat();
-  else {
-    state.activeChatId = state.chats[0].id;
-    renderRecents();
-    renderChat();
+  const g = meta.gpu || {};
+  const gpuTxt = g.vram_total_mb ? ` · ${g.name}` : '';
+  document.getElementById('model-tag').textContent = `${meta.model}${gpuTxt}`;
+
+  const db = meta.database || {};
+  const badge = document.getElementById('db-badge');
+  const label = document.getElementById('db-label');
+  const discBtn = document.getElementById('db-disconnect-btn');
+  if (db.db_type === 'oracle') {
+    badge.classList.add('oracle');
+    label.textContent = `Oracle: ${db.owner} (${(db.tables || []).length} tables)`;
+    discBtn.style.display = 'inline-block';
+  } else {
+    badge.classList.remove('oracle');
+    label.textContent = `Sample DB (${(db.tables || []).length} tables)`;
+    discBtn.style.display = 'none';
   }
+  render();
 }
 
-document.getElementById('login-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = document.getElementById('login-btn');
-  const err = document.getElementById('login-err');
-  err.style.display = 'none';
-  btn.disabled = true;
-  btn.textContent = 'Signing in...';
-  try {
-    await tryLogin(document.getElementById('login-user').value, document.getElementById('login-key').value);
-  } catch (ex) {
-    err.textContent = 'Sign-in failed: ' + ex.message;
-    err.style.display = 'block';
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Sign In';
+function getStarterPrompts() {
+  const db = state.meta && state.meta.database;
+  if (db && db.db_type === 'oracle' && db.tables && db.tables.length) {
+    const t0 = db.tables[0].name;
+    const t1 = db.tables.length > 1 ? db.tables[1].name : t0;
+    return [
+      { mode: 'sql', tag: 'Oracle SQL', text: `Show the first 10 rows of ${t0}` },
+      { mode: 'sql', tag: 'Count + Chart', text: `Count rows grouped by the first category column in ${t0} as a bar chart` },
+      { mode: 'agent', tag: 'Agent Inspect', text: `Inspect tables ${t0} and ${t1} and summarize key statistics` },
+      { mode: 'chat', tag: 'Chat', text: `List my connected Oracle tables and suggest useful analytical queries` }
+    ];
   }
-});
-
-document.getElementById('logout-btn').addEventListener('click', () => {
-  sessionStorage.removeItem('ao_api_key');
-  state.apiKey = '';
-  document.getElementById('app').classList.remove('visible');
-  document.getElementById('login-screen').style.display = 'flex';
-  document.getElementById('login-key').value = '';
-});
-
-/* ---------------- NAVIGATION ---------------- */
-function switchView(name) {
-  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.getElementById('view-' + name).classList.add('active');
-  document.querySelectorAll('.nav-item[data-view]').forEach(b => {
-    b.classList.toggle('active', b.dataset.view === name);
-  });
-  if (name === 'explorer') loadExplorer();
+  return [
+    { mode: 'sql', tag: 'SQL + Bar Chart', text: 'Show total sales by genre as a bar chart' },
+    { mode: 'sql', tag: 'SQL + Bubble Chart', text: 'Show a bubble chart of stream count, total sales, and average movie year by genre' },
+    { mode: 'agent', tag: 'Agent + Radar', text: 'Check the date range of streams and show total sales by genre as a radar chart' },
+    { mode: 'sql', tag: 'Multi-Table Join', text: 'What are total streams and sales by movie for Tom Hanks movies?' }
+  ];
 }
 
-document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
-  btn.addEventListener('click', () => switchView(btn.dataset.view));
-});
-document.getElementById('toggle-sidebar').addEventListener('click', () => {
-  document.getElementById('sidebar').classList.toggle('collapsed');
-});
-document.getElementById('btn-new-chat').addEventListener('click', createNewChat);
-document.getElementById('btn-search-toggle').addEventListener('click', () => {
-  const inp = document.getElementById('chat-search-input');
-  inp.classList.toggle('open');
-  if (inp.classList.contains('open')) inp.focus();
-});
-document.getElementById('chat-search-input').addEventListener('input', renderRecents);
-document.getElementById('btn-delete-chats').addEventListener('click', () => {
-  if (!confirm('Clear all saved chat conversations?')) return;
-  state.chats = [];
-  saveChats();
-  createNewChat();
-});
-
-const modeSelect = document.getElementById('mode-select');
-const targetSelect = document.getElementById('active-target-select');
-modeSelect.addEventListener('change', () => { targetSelect.value = modeSelect.value; });
-targetSelect.addEventListener('change', () => { modeSelect.value = targetSelect.value; });
-
-/* ---------------- META / PROFILE / AGENTS / EXPLORER ---------------- */
-function renderMeta() {
-  const m = state.meta;
-  if (!m) return;
-  const g = m.gpu || {};
-  const vram = g.vram_total_mb ? ` · ${(g.vram_used_mb/1024).toFixed(1)}/${(g.vram_total_mb/1024).toFixed(1)} GB` : '';
-  document.getElementById('gpu-text').textContent = `${g.name || 'GPU'} · ${m.profile.model}${vram}`;
-
-  // Profile Builder grid
-  const p = m.profile;
-  const host = m.host || location.host;
-  document.getElementById('profile-grid').innerHTML = `
-    <div class="attr-card"><label>Provider</label><input readonly value="${esc(p.provider_mode)}"></div>
-    <div class="attr-card"><label>Provider Endpoint</label><input readonly value="https://${esc(host)}"></div>
-    <div class="attr-card"><label>Credential Name</label><input readonly value="${esc(p.credential_name)}"></div>
-    <div class="attr-card"><label>Model</label><input readonly value="${esc(p.model)}"></div>
-    <div class="attr-card"><label>Embedding Model (RAG)</label><input readonly value="${esc(p.embedding_model)}"></div>
-    <div class="attr-card"><label>Temperature</label><input id="pf-temp" type="number" step="0.1" min="0" max="1.5" value="${p.temperature}"></div>
-    <div class="attr-card"><label>Max Tokens</label><input id="pf-maxtok" type="number" step="64" min="64" max="4096" value="${p.max_tokens}"></div>
-    <div class="attr-card"><label>Qwen3.5 Thinking Mode</label>
-      <select id="pf-think">
-        <option value="off" ${p.thinking_mode === 'off' ? 'selected' : ''}>off (Recommended for NL2SQL)</option>
-        <option value="on" ${p.thinking_mode === 'on' ? 'selected' : ''}>on (Extended Reasoning)</option>
-      </select>
-    </div>
-  `;
-
-  document.getElementById('profile-sql-code').textContent =
-`BEGIN
-  DBMS_CLOUD_AI.CREATE_PROFILE(
-    profile_name => '${p.nl2sql_profile}',
-    attributes   => '{
-      "provider_endpoint": "https://${host}",
-      "credential_name": "${p.credential_name}",
-      "model": "${p.model}",
-      "embedding_model": "${p.embedding_model}",
-      "temperature": ${p.temperature},
-      "max_tokens": ${p.max_tokens},
-      "comments": "true",
-      "conversation": "true"
-    }'
-  );
-END;
-/`;
-
-  // Agent Builder
-  const tools = (m.agent_team && m.agent_team.tools) || [];
-  document.getElementById('agent-tools-grid').innerHTML = tools.map(t => `
-    <div class="tool-card">
-      <h4>${esc(t.name)}</h4>
-      <p>${esc(t.description)}</p>
-      <div class="tool-params">Inputs: ${esc(t.inputs.join(', '))}</div>
-    </div>
-  `).join('');
-
-  document.getElementById('prebuilt-agents-grid').innerHTML = [
-    { mode: 'agent', title: 'MovieStream Data Retrieval Agent', prompt: 'Check the date range of streams and show total sales by genre as a bar chart' },
-    { mode: 'agent', title: 'Distinct Values & Catalog Inspector', prompt: 'List all distinct movie genres and tell me which studio produced the most Academy Award winners' },
-    { mode: 'rag', title: 'MovieStream Support RAG Agent', prompt: 'George Clooney lips are moving but I can not hear him' }
-  ].map((a, idx) => `
-    <div class="sample-card" onclick="runSamplePrompt('${a.mode}', ${JSON.stringify(a.prompt).replace(/"/g, '&quot;')})">
-      <span class="sample-badge ${a.mode === 'rag' ? 'rag' : 'agent'}">${a.mode.toUpperCase()}</span>
-      <div><strong>${esc(a.title)}</strong></div>
-      <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${esc(a.prompt)}</div>
-    </div>
-  `).join('');
-}
-
-document.getElementById('save-profile-btn').addEventListener('click', async () => {
-  const msg = document.getElementById('profile-save-msg');
-  try {
-    const res = await apiFetch('/api/ui/profile', {
-      method: 'POST',
-      body: JSON.stringify({
-        temperature: parseFloat(document.getElementById('pf-temp').value),
-        max_tokens: parseInt(document.getElementById('pf-maxtok').value, 10),
-        thinking_mode: document.getElementById('pf-think').value
-      })
-    });
-    state.meta.profile = res.profile;
-    renderMeta();
-    msg.textContent = 'Runtime profile settings updated live on GPU server.';
-    msg.style.display = 'block';
-    setTimeout(() => { msg.style.display = 'none'; }, 3000);
-  } catch (ex) {
-    alert('Failed to update profile: ' + ex.message);
-  }
-});
-
-document.getElementById('copy-profile-sql').addEventListener('click', () => {
-  navigator.clipboard.writeText(document.getElementById('profile-sql-code').textContent);
-});
-
-document.getElementById('launch-agent-btn').addEventListener('click', () => {
-  modeSelect.value = 'agent';
-  targetSelect.value = 'agent';
-  switchView('chat');
-  document.getElementById('prompt-input').focus();
-});
-
-let explorerLoaded = false;
-async function loadExplorer() {
-  if (!state.meta) return;
-  const tabs = document.getElementById('table-tabs');
-  if (!explorerLoaded) {
-    explorerLoaded = true;
-    tabs.innerHTML = state.meta.tables.map((t, i) => `
-      <button class="mini-btn ${i === 0 ? 'active' : ''}" onclick="selectTable('${t.name}', this)">${t.name} (${t.rows})</button>
-    `).join('');
-    if (state.meta.tables.length) selectTable(state.meta.tables[0].name);
-
-    const rag = await apiFetch('/api/ui/rag-docs');
-    const summary = state.meta.rag_summary;
-    document.getElementById('rag-summary-sub').textContent =
-      `${summary.total_chunks} chunks indexed across ${summary.sources.length} HTML documents.`;
-    document.getElementById('rag-chunks-list').innerHTML = rag.chunks.map(c => `
-      <div class="source-item">
-        <div class="source-head"><span>${esc(c.title)}</span><span>${esc(c.source)}</span></div>
-        <div style="color:var(--text-soft)">${esc(c.text.replace(c.title, '').trim())}</div>
-      </div>
-    `).join('');
-  }
-}
-
-async function selectTable(name, btnEl) {
-  if (btnEl) {
-    document.querySelectorAll('#table-tabs .mini-btn').forEach(b => b.classList.remove('active'));
-    btnEl.classList.add('active');
-  }
-  const wrap = document.getElementById('table-preview-wrap');
-  wrap.innerHTML = '<div style="padding:14px;color:var(--text-muted)">Loading...</div>';
-  const data = await apiFetch('/api/ui/table?name=' + encodeURIComponent(name));
-  wrap.innerHTML = renderTableHtml(data.rows);
-}
-
-/* ---------------- RECENTS & CHAT RENDERING ---------------- */
-function renderRecents() {
-  const q = (document.getElementById('chat-search-input').value || '').toLowerCase();
-  const list = document.getElementById('recent-list');
-  const filtered = state.chats.filter(c => c.title.toLowerCase().includes(q));
-  list.innerHTML = filtered.map(c => `
-    <div class="recent-item ${c.id === state.activeChatId ? 'active' : ''}" onclick="openChat('${c.id}')">
-      <span class="recent-title" title="${esc(c.title)}">${esc(c.title)}</span>
-      <button class="recent-del" title="Delete" onclick="event.stopPropagation();deleteChat('${c.id}')">✕</button>
-    </div>
-  `).join('');
-}
-
-function openChat(id) {
-  state.activeChatId = id;
-  renderRecents();
-  renderChat();
-  switchView('chat');
-}
-
-function deleteChat(id) {
-  state.chats = state.chats.filter(c => c.id !== id);
-  if (state.activeChatId === id) {
-    state.activeChatId = state.chats.length ? state.chats[0].id : null;
-  }
-  saveChats();
-  if (!state.activeChatId) createNewChat();
-  else { renderRecents(); renderChat(); }
-}
-
-function runSamplePrompt(mode, prompt) {
-  modeSelect.value = mode;
-  targetSelect.value = mode;
-  switchView('chat');
-  document.getElementById('prompt-input').value = prompt;
-  sendPrompt(prompt, mode);
-}
-
-function renderChat() {
-  const inner = document.getElementById('chat-inner');
-  const chat = getActiveChat();
-  if (!chat || !chat.messages.length) {
-    inner.innerHTML = `
-      <div class="welcome-box">
-        <svg width="46" height="28" viewBox="0 0 48 30" fill="none">
-          <rect x="3" y="3" width="42" height="24" rx="12" stroke="#C74634" stroke-width="5.2" />
-        </svg>
-        <h2>Ask Oracle Select AI — Live on Local Qwen3.5-9B</h2>
-        <p>Query MovieStream tables with NL2SQL, inspect multi-step ReAct Agents, search support docs via RAG, and render live charts directly from your Colab GPU.</p>
-        <div class="sample-grid">
-          ${SAMPLES.map(s => `
-            <div class="sample-card" onclick="runSamplePrompt('${s.mode}', ${JSON.stringify(s.prompt).replace(/"/g, '&quot;')})">
-              <span class="sample-badge ${s.cls}">${esc(s.badge)}</span>
-              <div>${esc(s.prompt)}</div>
+function render() {
+  const box = document.getElementById('chat-container');
+  if (!state.messages.length) {
+    const db = state.meta && state.meta.database;
+    const tblNames = db && db.tables ? db.tables.slice(0, 8).map(t => t.name).join(', ') : '';
+    box.innerHTML = `
+      <div class="empty">
+        <h2>Ask Your Database in Plain English</h2>
+        <p>${db && db.db_type === 'oracle'
+          ? `Connected to Oracle schema <strong>${esc(db.owner)}</strong> (${db.tables.length} tables: ${esc(tblNames)}${db.tables.length > 8 ? '…' : ''})`
+          : `Running on built-in MovieStream Sample DB (${esc(tblNames)}). Click <strong>Connect Oracle DB</strong> above anytime to query your real Oracle database.`
+        }</p>
+        <div class="chips">
+          ${getStarterPrompts().map(p => `
+            <div class="chip" onclick="runPrompt('${p.mode}', ${JSON.stringify(p.text).replace(/"/g, '&quot;')})">
+              <small>${esc(p.tag)}</small>
+              <span>${esc(p.text)}</span>
             </div>
           `).join('')}
         </div>
-      </div>
-    `;
+      </div>`;
     return;
   }
 
-  inner.innerHTML = chat.messages.map((m, idx) => {
-    if (m.role === 'user') {
-      return `<div class="msg-user"><div class="msg-meta">${esc(m.mode || 'chat')}</div>${esc(m.content)}</div>`;
-    }
-    if (m.loading) {
-      return `<div class="msg-ai"><span class="spinner"></span> <span style="margin-left:8px;color:var(--text-muted)">Running ${esc((m.mode || '').toUpperCase())} on Qwen3.5-9B GPU...</span></div>`;
-    }
+  box.innerHTML = state.messages.map((m, idx) => {
+    if (m.role === 'user') return `<div class="msg-user">${esc(m.content)}</div>`;
+    if (m.loading) return `<div class="msg-ai"><span class="spinner"></span> <span style="margin-left:8px;color:var(--muted)">Running ${esc(m.mode.toUpperCase())}...</span></div>`;
 
-    const cid = `chart_${idx}`;
-    const hasCode = !!(m.sql || (m.tool_trace && m.tool_trace.length) || (m.sources && m.sources.length));
+    const cid = `c_${idx}`;
+    const hasDetails = !!(m.sql || (m.tool_trace && m.tool_trace.length) || (m.sources && m.sources.length));
     const hasRows = Array.isArray(m.rows) && m.rows.length > 0;
-    const hasChart = !!m.chart;
 
-    let codeSections = '';
-    if (m.sql) {
-      codeSections += `<h4>Generated SQL (SHOWSQL)</h4><pre class="code-block">${esc(m.sql)}</pre>`;
-    }
+    let detailsHtml = '';
+    if (m.sql) detailsHtml += `<h4>SQL Query</h4><pre class="code">${esc(m.sql)}</pre>`;
     if (m.tool_trace && m.tool_trace.length) {
-      codeSections += `<h4>Agent ReAct Tool Trace</h4>` + m.tool_trace.map(t => `
-        <div class="source-item">
-          <div class="source-head"><span>Step ${t.step}: ${esc(t.tool)}</span><span>${t.latency_s}s</span></div>
-          <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-soft)">Args: ${esc(JSON.stringify(t.args))}</div>
-          <div style="font-family:var(--font-mono);font-size:11.5px;color:#0F766E;margin-top:4px;word-break:break-word">Result: ${esc(JSON.stringify(t.result))}</div>
-        </div>
+      detailsHtml += `<h4>Agent Steps</h4>` + m.tool_trace.map(t => `
+        <div class="trace-row"><strong>Step ${t.step}: ${esc(t.tool)}</strong> (${t.latency_s}s)<br>
+        <span style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">${esc(JSON.stringify(t.args))}</span></div>
       `).join('');
     }
     if (m.sources && m.sources.length) {
-      codeSections += `<h4>Retrieved RAG Chunks</h4>` + m.sources.map(s => `
-        <div class="source-item">
-          <div class="source-head"><span>${esc(s.title)}</span><span>${esc(s.source)} · score ${s.score}</span></div>
-          <div style="color:var(--text-soft)">${esc(s.text)}</div>
-        </div>
+      detailsHtml += `<h4>Retrieved Docs</h4>` + m.sources.map(s => `
+        <div class="trace-row"><strong>${esc(s.title)}</strong> (${esc(s.source)})<br>${esc(s.text)}</div>
       `).join('');
     }
 
     return `
-      <div class="msg-ai" data-msg-idx="${idx}">
-        <div class="msg-ai-answer">${formatMarkdownLight(m.content || '')}</div>
-        ${m.sql_error ? `<div class="msg-ai-error">SQL Error: ${esc(m.sql_error)}</div>` : ''}
-        ${hasChart ? `
-          <div class="chart-card" id="card_${cid}">
-            <div class="chart-header">
+      <div class="msg-ai">
+        <div class="msg-answer">${formatMd(m.content || '')}</div>
+        ${m.sql_error ? `<div class="msg-err">${esc(m.sql_error)}</div>` : ''}
+        ${m.chart ? `
+          <div class="chart-card">
+            <div class="chart-bar">
               <div class="chart-title">${esc(m.chart.title)}</div>
-              <div class="chart-controls">
-                <select class="mini-btn" aria-label="Chart Type" onchange="setChartType(${idx}, this.value)">
+              <div class="chart-ctrls">
+                <select class="mini" onchange="setChartType(${idx}, this.value)">
                   ${[
-                    ['bar', 'Bar'],
-                    ['horizontalBar', 'Horizontal Bar'],
-                    ['line', 'Line'],
-                    ['pie', 'Pie'],
-                    ['doughnut', 'Doughnut'],
-                    ['polarArea', 'Polar Area'],
-                    ['radar', 'Radar'],
-                    ['scatter', 'Scatter'],
-                    ['bubble', 'Bubble']
-                  ].map(([val, lbl]) => `<option value="${val}" ${(m.chart.type === val || (val === 'doughnut' && m.chart.type === 'donut')) ? 'selected' : ''}>${lbl}</option>`).join('')}
+                    ['bar', 'Bar'], ['horizontalBar', 'Horizontal Bar'], ['line', 'Line'],
+                    ['pie', 'Pie'], ['doughnut', 'Doughnut'], ['polarArea', 'Polar Area'],
+                    ['radar', 'Radar'], ['scatter', 'Scatter'], ['bubble', 'Bubble']
+                  ].map(([v, l]) => `<option value="${v}" ${(m.chart.type === v || (v === 'doughnut' && m.chart.type === 'donut')) ? 'selected' : ''}>${l}</option>`).join('')}
                 </select>
-                <button class="mini-btn" onclick="resizeChart(${idx}, -60)">-</button>
-                <span style="font-size:11.5px;color:var(--text-muted)" id="h_${cid}">${m.chartHeight || 300}px</span>
-                <button class="mini-btn" onclick="resizeChart(${idx}, 60)">+</button>
-                <button class="mini-btn" onclick="resetChart(${idx})">Reset</button>
-                <button class="mini-btn" onclick="exportChartPng('${cid}', '${esc(m.chart.title)}')">PNG</button>
-                <button class="mini-btn" onclick="exportJson(${idx})">JSON</button>
+                <button class="mini" onclick="resizeChart(${idx}, -60)">-</button>
+                <button class="mini" onclick="resizeChart(${idx}, 60)">+</button>
+                <button class="mini" onclick="exportPng('${cid}', '${esc(m.chart.title)}')">PNG</button>
+                <button class="mini" onclick="exportJson(${idx})">JSON</button>
               </div>
             </div>
-            <div class="chart-canvas-wrap"><canvas id="${cid}" height="${m.chartHeight || 300}"></canvas></div>
+            <div class="chart-body"><canvas id="${cid}" height="${m.chartHeight || 300}"></canvas></div>
+          </div>` : ''}
+        ${hasRows ? `<div class="tbl-wrap">${renderTable(m.rows)}</div>` : ''}
+        ${hasDetails ? `<div class="details-box ${m.showDetails ? 'open' : ''}">${detailsHtml}</div>` : ''}
+        <div class="msg-foot">
+          <div class="foot-btns">
+            ${hasDetails ? `<button class="link-btn" onclick="toggleDetails(${idx})">${m.showDetails ? 'Hide SQL / Steps' : 'Show SQL / Steps'}</button>` : ''}
+            ${hasRows ? `<button class="link-btn" onclick="exportCsv(${idx})">Export CSV</button>` : ''}
+            <button class="link-btn" onclick="navigator.clipboard.writeText(state.messages[${idx}].content || '')">Copy</button>
           </div>
-        ` : ''}
-        ${hasRows ? `<div class="table-wrap">${renderTableHtml(m.rows)}</div>` : ''}
-        ${hasCode ? `<div class="code-drawer ${m.showCode ? 'open' : ''}" id="code_${idx}">${codeSections}</div>` : ''}
-        <div class="msg-actions">
-          <div class="action-left">
-            <button class="act-btn" onclick="copyAnswer(${idx})">Copy</button>
-            ${hasRows ? `<button class="act-btn" onclick="exportCsv(${idx})">CSV</button>` : ''}
-            ${hasRows || hasChart ? `<button class="act-btn" onclick="exportJson(${idx})">JSON</button>` : ''}
-            ${hasCode ? `<button class="act-btn ${m.showCode ? 'active' : ''}" onclick="toggleCode(${idx})">&lt;/&gt; Code View</button>` : ''}
-          </div>
-          <span class="profile-tag">${esc((m.mode || '').toUpperCase())} | ${esc(m.profile_name || 'QWEN35_LOCAL')} · ${m.latency_s || 0}s</span>
+          <span>${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</span>
         </div>
-      </div>
-    `;
+      </div>`;
   }).join('');
 
-  // Render charts after DOM mount
-  chat.messages.forEach((m, idx) => {
-    if (m.role === 'assistant' && m.chart) {
-      drawChart(`chart_${idx}`, m.chart, m.chartHeight || 300);
-    }
+  state.messages.forEach((m, idx) => {
+    if (m.role === 'assistant' && m.chart) drawChart(`c_${idx}`, m.chart, m.chartHeight || 300);
   });
 
   const sc = document.getElementById('chat-scroll');
   sc.scrollTop = sc.scrollHeight;
 }
 
-/* ---------------- PURE CANVAS CHARTS (All 9 Types, Zero CDN) ---------------- */
-function hexToRgba(hex, alpha) {
+/* ---------------- ALL 9 PURE CANVAS CHARTS ---------------- */
+function rgba(hex, a) {
   const n = parseInt(hex.replace('#', ''), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
-
-function drawLegend(ctx, labels, values, total, lx, cy, height, showPct) {
+function drawLegend(ctx, labels, values, total, lx, cy, h, pct) {
   ctx.textAlign = 'left';
-  const rowH = 22;
-  const startY = Math.max(24, cy - (labels.length * rowH) / 2);
+  const startY = Math.max(22, cy - (labels.length * 22) / 2);
   labels.forEach((lbl, i) => {
-    const ly = startY + i * rowH;
-    if (ly > height - 10) return;
+    const ly = startY + i * 22;
+    if (ly > h - 10) return;
     ctx.fillStyle = PALETTE[i % PALETTE.length];
     ctx.fillRect(lx, ly - 10, 11, 11);
-    const shortLbl = lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl;
-    const suffix = showPct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
+    const s = lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl;
+    const p = pct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
     ctx.fillStyle = '#0F172A';
     ctx.font = '600 11.5px -apple-system, sans-serif';
-    ctx.fillText(`${shortLbl}: ${values[i]}${suffix}`, lx + 17, ly);
+    ctx.fillText(`${s}: ${values[i]}${p}`, lx + 16, ly);
   });
 }
 
-function drawChart(canvasId, chart, height) {
-  const canvas = document.getElementById(canvasId);
+function drawChart(id, chart, height) {
+  const canvas = document.getElementById(id);
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(canvas.parentElement.clientWidth - 24, 360);
+  const width = Math.max(canvas.parentElement.clientWidth - 20, 340);
   canvas.width = width * dpr;
   canvas.height = height * dpr;
   canvas.style.width = width + 'px';
@@ -1080,88 +465,48 @@ function drawChart(canvasId, chart, height) {
   const labels = chart.labels || [];
   const values = (chart.values || []).map(v => Number(v) || 0);
   if (!labels.length) return;
-
   const type = chart.type === 'donut' ? 'doughnut' : (chart.type || 'bar');
 
   if (type === 'pie' || type === 'doughnut') {
     const total = values.reduce((a, b) => a + Math.max(b, 0), 0) || 1;
-    const cx = Math.min(width * 0.34, height * 0.56);
-    const cy = height / 2;
-    const rOuter = Math.min(cx - 20, height * 0.43);
-    const rInner = type === 'doughnut' ? rOuter * 0.54 : 0;
-    let angle = -Math.PI / 2;
-
+    const cx = Math.min(width * 0.34, height * 0.56), cy = height / 2;
+    const rOut = Math.min(cx - 20, height * 0.43), rIn = type === 'doughnut' ? rOut * 0.54 : 0;
+    let a = -Math.PI / 2;
     values.forEach((v, i) => {
-      const slice = (Math.max(v, 0) / total) * Math.PI * 2;
+      const s = (Math.max(v, 0) / total) * Math.PI * 2;
       ctx.beginPath();
-      if (rInner > 0) {
-        ctx.arc(cx, cy, rOuter, angle, angle + slice);
-        ctx.arc(cx, cy, rInner, angle + slice, angle, true);
-      } else {
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, rOuter, angle, angle + slice);
-      }
-      ctx.closePath();
-      ctx.fillStyle = PALETTE[i % PALETTE.length];
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      angle += slice;
+      if (rIn > 0) { ctx.arc(cx, cy, rOut, a, a + s); ctx.arc(cx, cy, rIn, a + s, a, true); }
+      else { ctx.moveTo(cx, cy); ctx.arc(cx, cy, rOut, a, a + s); }
+      ctx.closePath(); ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      a += s;
     });
-
-    if (rInner > 0) {
-      ctx.fillStyle = '#64748B';
-      ctx.font = '600 11.5px -apple-system, sans-serif';
-      ctx.textAlign = 'center';
+    if (rIn > 0) {
+      ctx.textAlign = 'center'; ctx.fillStyle = '#64748B'; ctx.font = '600 11.5px -apple-system, sans-serif';
       ctx.fillText('Total', cx, cy - 6);
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '700 15px -apple-system, sans-serif';
+      ctx.fillStyle = '#0F172A'; ctx.font = '700 15px -apple-system, sans-serif';
       ctx.fillText(total.toLocaleString(undefined, { maximumFractionDigits: 2 }), cx, cy + 14);
     }
-    drawLegend(ctx, labels, values, total, cx + rOuter + 26, cy, height, true);
+    drawLegend(ctx, labels, values, total, cx + rOut + 24, cy, height, true);
 
   } else if (type === 'polarArea') {
     const maxV = Math.max(...values.map(v => Math.max(v, 0)), 1);
-    const cx = Math.min(width * 0.34, height * 0.56);
-    const cy = height / 2;
-    const maxR = Math.min(cx - 22, height * 0.42);
-
-    // Concentric guide rings
+    const cx = Math.min(width * 0.34, height * 0.56), cy = height / 2, maxR = Math.min(cx - 22, height * 0.42);
     ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    for (let ring = 1; ring <= 4; ring++) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, (maxR * ring) / 4, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
+    for (let r = 1; r <= 4; r++) { ctx.beginPath(); ctx.arc(cx, cy, (maxR * r) / 4, 0, Math.PI * 2); ctx.stroke(); }
     const step = (Math.PI * 2) / labels.length;
     values.forEach((v, i) => {
-      const r = (Math.max(v, 0) / maxV) * maxR;
-      const a0 = -Math.PI / 2 + i * step;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, r, a0, a0 + step);
-      ctx.closePath();
-      ctx.fillStyle = hexToRgba(PALETTE[i % PALETTE.length], 0.72);
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      const r = (Math.max(v, 0) / maxV) * maxR, a0 = -Math.PI / 2 + i * step;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a0 + step); ctx.closePath();
+      ctx.fillStyle = rgba(PALETTE[i % PALETTE.length], 0.72); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
     });
-    drawLegend(ctx, labels, values, values.reduce((a, b) => a + Math.max(b, 0), 0), cx + maxR + 26, cy, height, false);
+    drawLegend(ctx, labels, values, 1, cx + maxR + 24, cy, height, false);
 
   } else if (type === 'radar') {
-    const n = labels.length;
-    const maxV = Math.max(...values.map(v => Math.max(v, 0)), 1) * 1.1;
-    const cx = width / 2;
-    const cy = height / 2 + 4;
-    const maxR = Math.min(width * 0.36, height * 0.38);
-
-    // Web polygons & spokes
+    const n = labels.length, maxV = Math.max(...values.map(v => Math.max(v, 0)), 1) * 1.1;
+    const cx = width / 2, cy = height / 2 + 4, maxR = Math.min(width * 0.36, height * 0.38);
     ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
     for (let ring = 1; ring <= 4; ring++) {
       const rr = (maxR * ring) / 4;
       ctx.beginPath();
@@ -1170,398 +515,233 @@ function drawChart(canvasId, chart, height) {
         const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
-      ctx.closePath();
-      ctx.stroke();
+      ctx.closePath(); ctx.stroke();
     }
     for (let i = 0; i < n; i++) {
       const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
-      ctx.stroke();
-
-      const lx = cx + Math.cos(a) * (maxR + 18);
-      const ly = cy + Math.sin(a) * (maxR + 16);
-      ctx.fillStyle = '#334155';
-      ctx.font = '600 11.5px -apple-system, sans-serif';
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR); ctx.stroke();
+      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px -apple-system, sans-serif';
       ctx.textAlign = Math.abs(Math.cos(a)) < 0.2 ? 'center' : (Math.cos(a) > 0 ? 'left' : 'right');
-      const shortLbl = labels[i].length > 14 ? labels[i].slice(0, 13) + '…' : labels[i];
-      ctx.fillText(`${shortLbl} (${values[i]})`, lx, ly + 4);
+      ctx.fillText(`${labels[i].slice(0, 14)} (${values[i]})`, cx + Math.cos(a) * (maxR + 18), cy + Math.sin(a) * (maxR + 16) + 4);
     }
-
-    // Data polygon
     ctx.beginPath();
     values.forEach((v, i) => {
-      const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      const r = (Math.max(v, 0) / maxV) * maxR;
+      const a = -Math.PI / 2 + (i * Math.PI * 2) / n, r = (Math.max(v, 0) / maxV) * maxR;
       const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
-    ctx.closePath();
-    ctx.fillStyle = hexToRgba('#1532B3', 0.22);
-    ctx.fill();
-    ctx.strokeStyle = '#1532B3';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    values.forEach((v, i) => {
-      const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
-      const r = (Math.max(v, 0) / maxV) * maxR;
-      ctx.beginPath();
-      ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = PALETTE[i % PALETTE.length];
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    });
+    ctx.closePath(); ctx.fillStyle = rgba('#1D4ED8', 0.22); ctx.fill(); ctx.strokeStyle = '#1D4ED8'; ctx.lineWidth = 2.4; ctx.stroke();
 
   } else if (type === 'horizontalBar') {
-    const padL = 132, padR = 54, padT = 18, padB = 26;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
+    const padL = 130, padR = 52, padT = 18, padB = 26, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.12;
-
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = '#64748B';
-    ctx.font = '11px -apple-system, sans-serif';
-    ctx.textAlign = 'center';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px -apple-system, sans-serif'; ctx.textAlign = 'center';
     for (let i = 0; i <= 4; i++) {
-      const val = (maxV / 4) * i;
-      const x = padL + (plotW * i) / 4;
-      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-      ctx.fillText(val.toFixed(val >= 10 ? 0 : 1), x, padT + plotH + 16);
+      const x = padL + (pW * i) / 4;
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
+      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), x, padT + pH + 16);
     }
-
-    const slot = plotH / labels.length;
-    const barH = Math.min(28, slot * 0.64);
+    const slot = pH / labels.length, barH = Math.min(28, slot * 0.64);
     labels.forEach((lbl, i) => {
-      const y = padT + i * slot + (slot - barH) / 2;
-      const w = (Math.max(values[i], 0) / maxV) * plotW;
-      ctx.fillStyle = PALETTE[i % PALETTE.length];
-      ctx.beginPath();
-      ctx.roundRect(padL, y, w, barH, [0, 5, 5, 0]);
-      ctx.fill();
-
-      ctx.fillStyle = '#334155';
-      ctx.font = '600 11.5px -apple-system, sans-serif';
-      ctx.textAlign = 'right';
-      const shortLbl = lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl;
-      ctx.fillText(shortLbl, padL - 10, y + barH / 2 + 4);
-
-      ctx.fillStyle = '#0F172A';
-      ctx.textAlign = 'left';
-      ctx.fillText(String(values[i]), padL + w + 8, y + barH / 2 + 4);
+      const y = padT + i * slot + (slot - barH) / 2, w = (Math.max(values[i], 0) / maxV) * pW;
+      ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(padL, y, w, barH, [0, 5, 5, 0]); ctx.fill();
+      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
+      ctx.fillText(lbl.length > 18 ? lbl.slice(0, 17) + '…' : lbl, padL - 10, y + barH / 2 + 4);
+      ctx.fillStyle = '#0F172A'; ctx.textAlign = 'left'; ctx.fillText(String(values[i]), padL + w + 8, y + barH / 2 + 4);
     });
 
   } else if (type === 'line') {
-    const padL = 56, padR = 24, padT = 26, padB = 46;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
+    const padL = 56, padR = 24, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.15;
-
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = '#64748B';
-    ctx.font = '11.5px -apple-system, sans-serif';
-    ctx.textAlign = 'right';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
     for (let i = 0; i <= 4; i++) {
-      const val = (maxV / 4) * i;
-      const y = padT + plotH - (plotH * i) / 4;
+      const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
-      ctx.fillText(val.toFixed(val >= 10 ? 0 : 1), padL - 8, y + 4);
+      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
     }
-
     const pts = values.map((v, i) => ({
-      x: padL + (labels.length > 1 ? (plotW * i) / (labels.length - 1) : plotW / 2),
-      y: padT + plotH - (Math.max(v, 0) / maxV) * plotH,
-      v,
-      lbl: labels[i]
+      x: padL + (labels.length > 1 ? (pW * i) / (labels.length - 1) : pW / 2),
+      y: padT + pH - (Math.max(v, 0) / maxV) * pH, v, lbl: labels[i]
     }));
-
-    // Subtle area fill
-    const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
-    grad.addColorStop(0, 'rgba(21,50,179,0.22)');
-    grad.addColorStop(1, 'rgba(21,50,179,0.01)');
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, padT + plotH);
-    pts.forEach(p => ctx.lineTo(p.x, p.y));
-    ctx.lineTo(pts[pts.length - 1].x, padT + plotH);
-    ctx.closePath();
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Line stroke
-    ctx.beginPath();
-    pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
-    ctx.strokeStyle = '#1532B3';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + pH);
+    grad.addColorStop(0, 'rgba(37,99,235,0.22)'); grad.addColorStop(1, 'rgba(37,99,235,0.01)');
+    ctx.beginPath(); ctx.moveTo(pts[0].x, padT + pH); pts.forEach(p => ctx.lineTo(p.x, p.y));
+    ctx.lineTo(pts[pts.length - 1].x, padT + pH); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    ctx.beginPath(); pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+    ctx.strokeStyle = '#1D4ED8'; ctx.lineWidth = 2.6; ctx.stroke();
     pts.forEach((p, i) => {
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
-      ctx.fillStyle = PALETTE[i % PALETTE.length];
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '600 11px -apple-system, sans-serif';
-      ctx.textAlign = 'center';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2); ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px -apple-system, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(p.v), p.x, p.y - 10);
-
-      ctx.fillStyle = '#334155';
-      ctx.font = '11px -apple-system, sans-serif';
-      const shortLbl = p.lbl.length > 12 ? p.lbl.slice(0, 11) + '…' : p.lbl;
-      ctx.fillText(shortLbl, p.x, padT + plotH + 18);
+      ctx.fillStyle = '#334155'; ctx.font = '11px -apple-system, sans-serif';
+      ctx.fillText(p.lbl.slice(0, 12), p.x, padT + pH + 18);
     });
 
   } else if (type === 'scatter' || type === 'bubble') {
-    const padL = 62, padR = 28, padT = 26, padB = 48;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
+    const padL = 60, padR = 28, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
     const xs = (chart.x_values && chart.x_values.length === labels.length) ? chart.x_values.map(Number) : labels.map((_, i) => i + 1);
     const ys = (chart.y_values && chart.y_values.length === labels.length) ? chart.y_values.map(Number) : values;
     const rs = (chart.r_values && chart.r_values.length === labels.length) ? chart.r_values.map(v => Math.max(Number(v) || 1, 0.1)) : ys.map(v => Math.max(v, 1));
-
-    const minX = Math.min(...xs), maxX = Math.max(...xs);
-    const spanX = (maxX - minX) || 1;
+    const minX = Math.min(...xs), maxX = Math.max(...xs), spanX = (maxX - minX) || 1;
     const xLo = minX - spanX * 0.12, xHi = maxX + spanX * 0.12;
-
-    const minY = Math.min(0, ...ys), maxY = Math.max(...ys, 1) * 1.18;
-    const spanY = (maxY - minY) || 1;
-    const maxRVal = Math.max(...rs, 1);
-
-    // Gridlines
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = '#64748B';
-    ctx.font = '11px -apple-system, sans-serif';
+    const minY = Math.min(0, ...ys), maxY = Math.max(...ys, 1) * 1.18, spanY = (maxY - minY) || 1, maxR = Math.max(...rs, 1);
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px -apple-system, sans-serif';
     for (let i = 0; i <= 4; i++) {
-      const y = padT + plotH - (plotH * i) / 4;
-      const yv = minY + (spanY * i) / 4;
-      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
-      ctx.textAlign = 'right';
-      ctx.fillText(yv.toFixed(yv >= 10 ? 0 : 1), padL - 8, y + 4);
-
-      const x = padL + (plotW * i) / 4;
-      const xv = xLo + ((xHi - xLo) * i) / 4;
-      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.fillText(xv.toFixed(xv >= 10 ? 0 : 1), x, padT + plotH + 18);
+      const y = padT + pH - (pH * i) / 4, x = padL + (pW * i) / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pW, y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText((minY + (spanY * i) / 4).toFixed(1), padL - 8, y + 4);
+      ctx.textAlign = 'center'; ctx.fillText((xLo + ((xHi - xLo) * i) / 4).toFixed(1), x, padT + pH + 18);
     }
-
-    // Axis titles
-    ctx.fillStyle = '#475569';
-    ctx.font = '600 11.5px -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(chart.x_key || 'X', padL + plotW / 2, height - 8);
-
     labels.forEach((lbl, i) => {
-      const px = padL + ((xs[i] - xLo) / (xHi - xLo)) * plotW;
-      const py = padT + plotH - ((ys[i] - minY) / spanY) * plotH;
-      const rad = type === 'bubble' ? (8 + Math.sqrt(rs[i] / maxRVal) * 20) : 6.5;
-      const col = PALETTE[i % PALETTE.length];
-
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fillStyle = hexToRgba(col, type === 'bubble' ? 0.52 : 0.9);
-      ctx.fill();
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '600 11px -apple-system, sans-serif';
-      ctx.textAlign = 'center';
-      const shortLbl = lbl.length > 14 ? lbl.slice(0, 13) + '…' : lbl;
-      ctx.fillText(shortLbl, px, py - rad - 5);
+      const px = padL + ((xs[i] - xLo) / (xHi - xLo)) * pW, py = padT + pH - ((ys[i] - minY) / spanY) * pH;
+      const rad = type === 'bubble' ? (8 + Math.sqrt(rs[i] / maxR) * 20) : 6.5, col = PALETTE[i % PALETTE.length];
+      ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2);
+      ctx.fillStyle = rgba(col, type === 'bubble' ? 0.52 : 0.9); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#0F172A'; ctx.font = '600 11px -apple-system, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(lbl.slice(0, 14), px, py - rad - 5);
     });
 
   } else {
-    // Default Vertical Bar Chart
-    const padL = 56, padR = 20, padT = 24, padB = 46;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
+    const padL = 56, padR = 20, padT = 24, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
     const maxV = Math.max(...values, 1) * 1.15;
-
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.fillStyle = '#64748B';
-    ctx.font = '11.5px -apple-system, sans-serif';
-    ctx.textAlign = 'right';
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11.5px -apple-system, sans-serif'; ctx.textAlign = 'right';
     for (let i = 0; i <= 4; i++) {
-      const val = (maxV / 4) * i;
-      const y = padT + plotH - (plotH * i) / 4;
+      const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
-      ctx.fillText(val.toFixed(val >= 10 ? 0 : 1), padL - 8, y + 4);
+      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
     }
-
-    const slot = plotW / labels.length;
-    const barW = Math.min(54, slot * 0.62);
+    const slot = pW / labels.length, barW = Math.min(54, slot * 0.62);
     labels.forEach((lbl, i) => {
-      const x = padL + i * slot + (slot - barW) / 2;
-      const h = (Math.max(values[i], 0) / maxV) * plotH;
-      const y = padT + plotH - h;
-      ctx.fillStyle = PALETTE[i % PALETTE.length];
-      ctx.beginPath();
-      ctx.roundRect(x, y, barW, h, [5, 5, 0, 0]);
-      ctx.fill();
-
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '600 11.5px -apple-system, sans-serif';
-      ctx.textAlign = 'center';
+      const x = padL + i * slot + (slot - barW) / 2, h = (Math.max(values[i], 0) / maxV) * pH, y = padT + pH - h;
+      ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(x, y, barW, h, [5, 5, 0, 0]); ctx.fill();
+      ctx.fillStyle = '#0F172A'; ctx.font = '600 11.5px -apple-system, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(values[i]), x + barW / 2, y - 6);
-
-      ctx.fillStyle = '#334155';
-      ctx.font = '11.5px -apple-system, sans-serif';
-      const shortLbl = lbl.length > 14 ? lbl.slice(0, 13) + '…' : lbl;
-      ctx.fillText(shortLbl, x + barW / 2, padT + plotH + 18);
+      ctx.fillStyle = '#334155'; ctx.font = '11.5px -apple-system, sans-serif';
+      ctx.fillText(lbl.length > 14 ? lbl.slice(0, 13) + '…' : lbl, x + barW / 2, padT + pH + 18);
     });
   }
 }
 
-function setChartType(idx, type) {
-  const m = getActiveChat().messages[idx];
-  m.chart.type = type;
-  saveChats();
-  renderChat();
+/* ---------------- ACTIONS ---------------- */
+function setChartType(i, t) { state.messages[i].chart.type = t; render(); }
+function resizeChart(i, d) { state.messages[i].chartHeight = Math.max(200, Math.min(560, (state.messages[i].chartHeight || 300) + d)); render(); }
+function toggleDetails(i) { state.messages[i].showDetails = !state.messages[i].showDetails; render(); }
+function exportPng(cid, title) {
+  const c = document.getElementById(cid); if (!c) return;
+  const a = document.createElement('a'); a.download = (title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.png';
+  a.href = c.toDataURL('image/png'); a.click();
 }
-function resizeChart(idx, delta) {
-  const m = getActiveChat().messages[idx];
-  m.chartHeight = Math.max(200, Math.min(580, (m.chartHeight || 300) + delta));
-  saveChats();
-  renderChat();
-}
-function resetChart(idx) {
-  const m = getActiveChat().messages[idx];
-  m.chartHeight = 300;
-  saveChats();
-  renderChat();
-}
-function exportChartPng(canvasId, title) {
-  const c = document.getElementById(canvasId);
-  if (!c) return;
-  const a = document.createElement('a');
-  a.download = (title || 'chart').toLowerCase().replace(/[^a-z0-9]+/g, '_') + '.png';
-  a.href = c.toDataURL('image/png');
-  a.click();
-}
-function toggleCode(idx) {
-  const m = getActiveChat().messages[idx];
-  m.showCode = !m.showCode;
-  saveChats();
-  renderChat();
-}
-function copyAnswer(idx) {
-  const m = getActiveChat().messages[idx];
-  navigator.clipboard.writeText(m.content || '');
-}
-function exportJson(idx) {
-  const m = getActiveChat().messages[idx];
-  downloadText('select_ai_result.json', JSON.stringify(m.rows || m.chart || m, null, 2), 'application/json');
-}
-function exportCsv(idx) {
-  const rows = getActiveChat().messages[idx].rows || [];
-  if (!rows.length) return;
+function exportJson(i) { dl('result.json', JSON.stringify(state.messages[i].rows || state.messages[i].chart, null, 2), 'application/json'); }
+function exportCsv(i) {
+  const rows = state.messages[i].rows || []; if (!rows.length) return;
   const cols = Object.keys(rows[0]);
-  const lines = [cols.join(',')].concat(rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(',')));
-  downloadText('select_ai_result.csv', lines.join('\n'), 'text/csv');
+  dl('result.csv', [cols.join(',')].concat(rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(','))).join('\n'), 'text/csv');
 }
-function downloadText(name, text, mime) {
-  const blob = new Blob([text], { type: mime });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  a.click();
+function dl(name, txt, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: mime })); a.download = name; a.click(); }
+
+async function runPrompt(mode, text) {
+  document.getElementById('mode-sel').value = mode;
+  document.getElementById('prompt-in').value = text;
+  await sendPrompt(text, mode);
 }
 
-/* ---------------- SEND PROMPT ---------------- */
 async function sendPrompt(prompt, mode) {
   if (!prompt.trim() || state.busy) return;
-  let chat = getActiveChat();
-  if (!chat) { createNewChat(); chat = getActiveChat(); }
-
-  if (!chat.messages.length) {
-    chat.title = prompt.length > 36 ? prompt.slice(0, 36) + '…' : prompt;
-  }
-
-  const history = chat.messages.filter(m => !m.loading).map(m => ({ role: m.role, content: m.content }));
-  chat.messages.push({ role: 'user', mode, content: prompt });
-  chat.messages.push({ role: 'assistant', mode, loading: true });
+  const history = state.messages.filter(m => !m.loading).map(m => ({ role: m.role, content: m.content }));
+  state.messages.push({ role: 'user', mode, content: prompt });
+  state.messages.push({ role: 'assistant', mode, loading: true });
   state.busy = true;
   document.getElementById('send-btn').disabled = true;
-  document.getElementById('prompt-input').value = '';
-  renderRecents();
-  renderChat();
+  document.getElementById('prompt-in').value = '';
+  render();
 
   try {
-    const res = await apiFetch('/api/ui/chat', {
-      method: 'POST',
-      body: JSON.stringify({ mode, prompt, history })
-    });
-    chat.messages[chat.messages.length - 1] = {
-      role: 'assistant',
-      mode: res.mode,
-      profile_name: res.profile_name,
-      content: res.answer,
-      sql: res.sql,
-      sql_error: res.sql_error,
-      rows: res.rows,
-      chart: res.chart,
-      sources: res.sources,
-      tool_trace: res.tool_trace,
-      latency_s: res.latency_s,
-      showCode: res.mode === 'agent'
+    const res = await apiFetch('/api/ui/chat', { method: 'POST', body: JSON.stringify({ mode, prompt, history }) });
+    state.messages[state.messages.length - 1] = {
+      role: 'assistant', mode: res.mode, content: res.answer,
+      sql: res.sql, sql_error: res.sql_error, rows: res.rows, chart: res.chart,
+      sources: res.sources, tool_trace: res.tool_trace, latency_s: res.latency_s, showDetails: false
     };
   } catch (ex) {
-    chat.messages[chat.messages.length - 1] = {
-      role: 'assistant',
-      mode,
-      profile_name: 'ERROR',
-      content: 'Request failed: ' + ex.message,
-      latency_s: 0
-    };
+    state.messages[state.messages.length - 1] = { role: 'assistant', mode, content: 'Error: ' + ex.message, latency_s: 0 };
   } finally {
     state.busy = false;
     document.getElementById('send-btn').disabled = false;
-    saveChats();
-    renderChat();
+    render();
   }
 }
 
-document.getElementById('chat-form').addEventListener('submit', (e) => {
+document.getElementById('chat-form').addEventListener('submit', e => {
   e.preventDefault();
-  sendPrompt(document.getElementById('prompt-input').value, modeSelect.value);
+  sendPrompt(document.getElementById('prompt-in').value, document.getElementById('mode-sel').value);
+});
+document.getElementById('clear-btn').addEventListener('click', () => { state.messages = []; render(); });
+
+/* Connect Oracle DB Modal */
+const dbModal = document.getElementById('db-modal');
+const dbMsg = document.getElementById('db-msg');
+document.getElementById('open-db-btn').addEventListener('click', () => { dbMsg.className = 'modal-msg'; dbModal.classList.add('open'); });
+document.getElementById('db-cancel-btn').addEventListener('click', () => dbModal.classList.remove('open'));
+document.getElementById('db-disconnect-btn').addEventListener('click', async () => {
+  await apiFetch('/api/ui/db/disconnect', { method: 'POST', body: '{}' });
+  state.messages = [];
+  await loadMeta();
+  dbModal.classList.remove('open');
+});
+document.getElementById('db-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = document.getElementById('db-connect-btn');
+  btn.disabled = true; btn.textContent = 'Connecting...';
+  dbMsg.className = 'modal-msg';
+  try {
+    const res = await apiFetch('/api/ui/db/connect', {
+      method: 'POST',
+      body: JSON.stringify({
+        user: document.getElementById('ora-user').value,
+        password: document.getElementById('ora-pass').value,
+        dsn: document.getElementById('ora-dsn').value,
+        schema: document.getElementById('ora-schema').value,
+        wallet_dir: document.getElementById('ora-wallet').value
+      })
+    });
+    dbMsg.textContent = `Connected to Oracle schema ${res.owner} (${res.table_count} tables found).`;
+    dbMsg.className = 'modal-msg ok';
+    state.messages = [];
+    await loadMeta();
+    setTimeout(() => dbModal.classList.remove('open'), 900);
+  } catch (ex) {
+    dbMsg.textContent = ex.message;
+    dbMsg.className = 'modal-msg err';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Connect';
+  }
 });
 
-/* ---------------- HELPERS ---------------- */
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-}
-function formatMarkdownLight(s) {
-  return esc(s)
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code style="background:#F1F5F9;padding:1px 5px;border-radius:4px;font-family:var(--font-mono);font-size:12.5px;">$1</code>');
-}
-function renderTableHtml(rows) {
-  if (!rows || !rows.length) return '<div style="padding:12px;color:var(--text-muted)">No rows returned.</div>';
+/* Optional API Key Modal */
+document.getElementById('key-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  state.apiKey = document.getElementById('key-input').value.trim();
+  try {
+    await loadMeta();
+    sessionStorage.setItem('local_llm_key', state.apiKey);
+    document.getElementById('key-modal').classList.remove('open');
+  } catch (ex) {
+    const m = document.getElementById('key-msg');
+    m.textContent = 'Invalid API key.'; m.className = 'modal-msg err';
+  }
+});
+
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function formatMd(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code style="background:#F1F5F9;padding:1px 4px;border-radius:4px;font-family:var(--mono);font-size:12px;">$1</code>'); }
+function renderTable(rows) {
   const cols = Object.keys(rows[0]);
-  return `<table class="data-tbl"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('') +
-    `</tbody></table>`;
+  return `<table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('') + `</tbody></table>`;
 }
 
-// Auto-restore session if API key is in sessionStorage
-if (state.apiKey) {
-  tryLogin(state.username, state.apiKey).catch(() => {
-    sessionStorage.removeItem('ao_api_key');
-    state.apiKey = '';
-  });
-}
+loadMeta().catch(() => {});
 </script>
 </body>
 </html>

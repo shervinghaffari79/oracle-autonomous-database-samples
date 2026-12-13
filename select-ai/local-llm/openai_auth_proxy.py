@@ -168,19 +168,27 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
                 tname = (qs.get("name") or [""])[0]
                 self._send_json(200, be.get_table_preview(tname))
                 return
-            if method == "GET" and parsed.path == "/api/ui/rag-docs":
-                self._send_json(200, be.get_rag_docs())
-                return
-            if method == "POST" and parsed.path == "/api/ui/profile":
+            if method == "POST" and parsed.path == "/api/ui/db/connect":
                 payload = json.loads((body or b"{}").decode("utf-8"))
-                self._send_json(200, be.update_profile(payload))
+                res = be.connect_oracle(
+                    user=payload.get("user", ""),
+                    password=payload.get("password", ""),
+                    dsn=payload.get("dsn", ""),
+                    wallet_dir=payload.get("wallet_dir", ""),
+                    wallet_password=payload.get("wallet_password", ""),
+                    schema=payload.get("schema", ""),
+                )
+                self._send_json(200, res)
+                return
+            if method == "POST" and parsed.path == "/api/ui/db/disconnect":
+                self._send_json(200, be.disconnect_oracle())
                 return
             if method == "POST" and parsed.path == "/api/ui/chat":
                 payload = json.loads((body or b"{}").decode("utf-8"))
                 self._send_json(200, be.handle_chat(payload))
                 return
             self._send_json(404, {"error": f"Unknown UI API route: {parsed.path}"})
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             self._send_json(400, {"error": str(e)})
         except Exception as e:
             self._send_json(500, {"error": str(e)})

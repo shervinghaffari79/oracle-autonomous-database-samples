@@ -58,9 +58,9 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
 }
 Write-Host "[gpu] Detected: $GpuName ($GpuVramMb MiB) -> OLLAMA_CONTEXT_LENGTH=$OllamaCtx" -ForegroundColor Cyan
 
-# 3. Generate Bearer API key if not provided
+# 3. API Key is optional on local LAN (leave empty for direct access with no login prompt)
 if ([string]::IsNullOrWhiteSpace($ApiKey)) {
-    $ApiKey = & $PythonCmd.Source -c "import secrets; print('sk-local-' + secrets.token_urlsafe(24))"
+    $ApiKey = ""
 }
 
 # 4. Detect local LAN IPv4 address for display
