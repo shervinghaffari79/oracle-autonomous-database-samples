@@ -99,7 +99,7 @@ def _prepare_chat_payload(body: bytes) -> tuple[bytes, bool]:
             # Ollama OpenAI-compat honors `think: false` (v0.9+) and `reasoning_effort: "none"`.
             payload.setdefault("think", False)
             payload.setdefault("reasoning_effort", "none")
-        elif UPSTREAM_BACKEND == "vllm":
+        elif UPSTREAM_BACKEND in ("vllm", "llamacpp"):
             ctk = payload.get("chat_template_kwargs")
             if not isinstance(ctk, dict):
                 ctk = {}

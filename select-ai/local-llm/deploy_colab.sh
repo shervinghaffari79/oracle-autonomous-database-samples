@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# End-to-end Google Colab GPU deployment for Qwen3.5-9B using official google-colab-cli.
+# End-to-end Google Colab GPU deployment using official google-colab-cli.
+# Defaults to Qwen4-35B-A3B (~57B total params w/ 20.5B Engram lazy-mmap offload) via llama-server.
 #
 # Usage:
-#   ./deploy_colab.sh [--gpu T4|L4] [--backend ollama|vllm] [--session NAME] [--auth adc|oauth2] [--thinking off|on]
+#   ./deploy_colab.sh [--gpu T4|L4] [--backend llamacpp|ollama|vllm] [--quant UD-IQ2_XS|UD-IQ4_XS]
+#                     [--model MODEL] [--session NAME] [--auth oauth2|adc] [--thinking off|on]
+#                     [--tls auto|pinggy|cloudflared|localhostrun] [--no-auth]
 #
 # Examples:
-#   ./deploy_colab.sh --gpu T4                       # 16 GB T4 + Ollama qwen3.5:9b + HTTPS tunnel
-#   ./deploy_colab.sh --gpu L4 --backend vllm        # 24 GB L4 + vLLM FP8 Qwen/Qwen3.5-9B + HTTPS tunnel
-#   ./deploy_colab.sh --gpu L4 --session qwen35-l4   # Named L4 session
+#   ./deploy_colab.sh --gpu T4 --no-auth                                   # T4 + Qwen4-35B-A3B (UD-IQ2_XS, ~12.3 GB VRAM)
+#   ./deploy_colab.sh --gpu L4 --no-auth                                   # L4 + Qwen4-35B-A3B (UD-IQ4_XS, ~20.5 GB VRAM)
+#   ./deploy_colab.sh --gpu L4 --backend ollama --model hf.co/Apexintelligence-AI/Apex-35B-V1.0-GGUF:IQ4_XS --no-auth
+#   ./deploy_colab.sh --gpu T4 --backend ollama --model qwen3.5:9b         # Legacy Qwen3.5-9B on T4
 
 set -euo pipefail
 
@@ -15,24 +19,30 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COLAB_BIN="${COLAB_BIN:-$(command -v colab || echo "${HOME}/.local/bin/colab")}"
 
 GPU="T4"
-BACKEND="ollama"
-SESSION="qwen35-local-llm"
-AUTH_MODE="adc"
+BACKEND="llamacpp"
+QWEN4_QUANT=""
+MODEL=""
+SESSION="qwen4-local-llm"
+AUTH_MODE="oauth2"
 THINKING_MODE="off"
 TLS_MODE="${TLS_MODE:-auto}"
 API_KEY="${API_KEY:-}"
+NO_AUTH="0"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --gpu)       GPU="$2"; shift 2 ;;
-    --backend)   BACKEND="$2"; shift 2 ;;
+    --gpu)        GPU="$2"; shift 2 ;;
+    --backend)    BACKEND="$2"; shift 2 ;;
+    --quant)      QWEN4_QUANT="$2"; shift 2 ;;
+    --model)      MODEL="$2"; shift 2 ;;
     --session|-s) SESSION="$2"; shift 2 ;;
-    --auth)      AUTH_MODE="$2"; shift 2 ;;
-    --thinking)  THINKING_MODE="$2"; shift 2 ;;
-    --tls)       TLS_MODE="$2"; shift 2 ;;
-    --api-key)   API_KEY="$2"; shift 2 ;;
+    --auth)       AUTH_MODE="$2"; shift 2 ;;
+    --thinking)   THINKING_MODE="$2"; shift 2 ;;
+    --tls)        TLS_MODE="$2"; shift 2 ;;
+    --api-key)    API_KEY="$2"; shift 2 ;;
+    --no-auth)    NO_AUTH="1"; shift ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,15p' "$0"
       exit 0
       ;;
     *)
@@ -47,7 +57,9 @@ if [[ ! -x "${COLAB_BIN}" ]]; then
   exit 1
 fi
 
-if [[ -z "${API_KEY}" ]]; then
+if [[ "${NO_AUTH}" == "1" ]]; then
+  API_KEY=""
+elif [[ -z "${API_KEY}" ]]; then
   API_KEY="sk-local-$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 fi
 
@@ -62,7 +74,7 @@ echo "[deploy] Creating /content/local-llm on Colab VM..."
 printf 'import os; os.makedirs("/content/local-llm/support-site", exist_ok=True)\n' \
   | "${COLAB_BIN}" --auth "${AUTH_MODE}" exec -s "${SESSION}" --timeout 120
 
-echo "[deploy] Uploading server, Ask Oracle APEX UI, and sample data..."
+echo "[deploy] Uploading server, Interactive Report UI, and sample data..."
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/openai_auth_proxy.py" "/content/local-llm/openai_auth_proxy.py"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
@@ -84,13 +96,18 @@ for html_doc in "${SCRIPT_DIR}"/../sql/support-site/*.html; do
 done
 
 echo "[deploy] Running server_setup.sh on Colab ${GPU} runtime (streaming output)..."
-"${COLAB_BIN}" --auth "${AUTH_MODE}" exec -s "${SESSION}" --timeout 600 <<PY
-import os, subprocess, sys
+"${COLAB_BIN}" --auth "${AUTH_MODE}" exec -s "${SESSION}" --timeout 900 <<PY
+import os, subprocess
 env = os.environ.copy()
 env["BACKEND"] = ${BACKEND@Q}
 env["API_KEY"] = ${API_KEY@Q}
+env["NO_AUTH"] = ${NO_AUTH@Q}
 env["THINKING_MODE"] = ${THINKING_MODE@Q}
 env["TLS_MODE"] = ${TLS_MODE@Q}
+if ${QWEN4_QUANT@Q}:
+    env["QWEN4_QUANT"] = ${QWEN4_QUANT@Q}
+if ${MODEL@Q}:
+    env["MODEL"] = ${MODEL@Q}
 subprocess.run(["chmod", "+x", "/content/local-llm/server_setup.sh"], check=True)
 proc = subprocess.Popen(
     ["bash", "/content/local-llm/server_setup.sh"],
@@ -110,18 +127,18 @@ PY
 LOCAL_STATE="/tmp/${SESSION}_endpoint.json"
 rm -f "${LOCAL_STATE}"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" download -s "${SESSION}" \
-  "/tmp/qwen35-server/endpoint.json" "${LOCAL_STATE}"
+  "/tmp/local-llm-server/endpoint.json" "${LOCAL_STATE}"
 chmod 600 "${LOCAL_STATE}"
 
 BASE_URL="$(python3 -c "import json; print(json.load(open('${LOCAL_STATE}'))['base_url'])")"
-MODEL="$(python3 -c "import json; print(json.load(open('${LOCAL_STATE}'))['model'])")"
+RESOLVED_MODEL="$(python3 -c "import json; print(json.load(open('${LOCAL_STATE}'))['model'])")"
 
 echo ""
 echo "[deploy] Running remote end-to-end verification against ${BASE_URL}..."
 python3 "${SCRIPT_DIR}/verify_endpoint.py" \
   --base-url "${BASE_URL}" \
   --api-key "${API_KEY}" \
-  --model "${MODEL}"
+  --model "${RESOLVED_MODEL}"
 
 echo ""
 echo "[deploy] Saved endpoint metadata locally to: ${LOCAL_STATE}"

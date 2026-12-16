@@ -47,8 +47,8 @@ def _request(url: str, method: str = "GET", api_key: str = "", payload: dict = N
 def main():
     parser = argparse.ArgumentParser(description="Verify local Qwen3.5-9B endpoint for Oracle Select AI")
     parser.add_argument("--base-url", required=True, help="Base URL without /v1 (e.g. https://xxx.trycloudflare.com)")
-    parser.add_argument("--api-key", required=True, help="Bearer API key")
-    parser.add_argument("--model", default="qwen3.5:9b", help="Model ID (default: qwen3.5:9b)")
+    parser.add_argument("--api-key", default="", help="Bearer API key (omit when server runs with --no-auth)")
+    parser.add_argument("--model", default="Qwen4-35B-A3B-UD-IQ2_XS", help="Model ID (default: Qwen4-35B-A3B-UD-IQ2_XS)")
     args = parser.parse_args()
 
     base = args.base_url.rstrip("/")
@@ -63,12 +63,15 @@ def main():
     if not ok:
         failures.append("health check failed")
 
-    # 2. Unauthenticated rejection
-    code, body, dt = _request(f"{base}/v1/models", api_key="")
-    ok = code == 401
-    print(f"2. GET /v1/models (no key) -> HTTP {code} ({dt:.2f}s) | expected 401: {'PASS' if ok else 'FAIL'}")
-    if not ok:
-        failures.append(f"unauthenticated request returned HTTP {code} instead of 401")
+    # 2. Unauthenticated rejection (only when auth is enabled)
+    if args.api_key:
+        code, body, dt = _request(f"{base}/v1/models", api_key="")
+        ok = code == 401
+        print(f"2. GET /v1/models (no key) -> HTTP {code} ({dt:.2f}s) | expected 401: {'PASS' if ok else 'FAIL'}")
+        if not ok:
+            failures.append(f"unauthenticated request returned HTTP {code} instead of 401")
+    else:
+        print("2. GET /v1/models (no key) -> SKIP (server started with --no-auth)")
 
     # 3. Authenticated /v1/models
     code, body, dt = _request(f"{base}/v1/models", api_key=args.api_key)

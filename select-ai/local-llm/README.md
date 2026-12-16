@@ -1,6 +1,6 @@
-# Local Qwen3.5-9B AI Interactive Report & SQL System (T4 / L4 GPU)
+# Local Qwen4-35B-A3B / Qwen3.5 AI Interactive Report & SQL System (T4 / L4 GPU)
 
-Run **Qwen3.5-9B** locally on an **NVIDIA T4 (16 GB)** or **NVIDIA L4 (24 GB)** GPU with a built-in **Interactive Report + Search with AI** web UI (Persian RTL & English LTR) connected to your **real Oracle Database**, any **SQLite `.db` file**, or the 3 built-in real-world databases (`Core ERP FA`, `Enterprise ERP`, `MovieStream`).
+Run **Qwen4-35B-A3B** (~57B total parameters: 35B MoE / 3B active + 20.5B Engram table lazily offloaded via mmap) — or **Apex-35B-V1.0** / **Qwen3.5-9B** — locally on an **NVIDIA T4 (16 GB)** or **NVIDIA L4 (24 GB)** GPU with a built-in **Interactive Report + Search with AI** web UI (Persian RTL & English LTR) connected to your **real Oracle Database**, any **SQLite `.db` file**, or the 3 built-in real-world databases (`Core ERP FA`, `Enterprise ERP`, `MovieStream`).
 
 ### Key Capabilities
 - **Search with AI + Row Search + Column Pills:** Ask in Persian or English (e.g., *"آنهایی که نام فارسی دارند را بصورت لیست نمایش بده"*, *"بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"*, *"نمودار میله ای هم"*) or click `Row Search` / any column pill for instant scoped search.
@@ -85,14 +85,36 @@ schtasks /Run /TN "LocalSQLAI-Qwen35"
 
 ---
 
-## GPU Sizing (Qwen3.5-9B)
+## Google Colab One-Command Deployment (`colab` CLI)
 
-| GPU | VRAM | Backend (`ollama`, default) | Default Context |
-| --- | --- | --- | --- |
-| **NVIDIA T4** | 16 GB | `qwen3.5:9b` (~6.6 GB VRAM, `q8_0` KV cache) | `8,192` |
-| **NVIDIA L4** | 24 GB | `qwen3.5:9b` (~7.1 GB VRAM, `q8_0` KV cache) | `32,768` |
+Deploy **Qwen4-35B-A3B** with Engram lazy-mmap offloading and a public HTTPS tunnel (Cloudflare Quick Tunnel with automatic Pinggy fallback):
 
-*(Linux/Colab scripts [`server_setup.sh`](server_setup.sh) and [`deploy_colab.sh`](deploy_colab.sh) also support `BACKEND=vllm`.)*
+```bash
+# Tesla T4 (16 GB VRAM): Qwen4-35B-A3B UD-IQ2_XS (~12.3 GB VRAM, ~45 tok/s)
+./select-ai/local-llm/deploy_colab.sh --gpu T4 --no-auth
+
+# NVIDIA L4 (24 GB VRAM): Qwen4-35B-A3B UD-IQ4_XS (~20.5 GB VRAM)
+./select-ai/local-llm/deploy_colab.sh --gpu L4 --no-auth
+
+# NVIDIA L4 (24 GB VRAM) via Ollama: Apex-35B-V1.0 (~19.0 GB VRAM, ~69 tok/s)
+./select-ai/local-llm/deploy_colab.sh --gpu L4 --backend ollama \
+  --model hf.co/Apexintelligence-AI/Apex-35B-V1.0-GGUF:IQ4_XS --no-auth
+
+# Legacy Qwen3.5-9B via Ollama on T4
+./select-ai/local-llm/deploy_colab.sh --gpu T4 --backend ollama --model qwen3.5:9b
+```
+
+---
+
+## GPU Sizing & Supported Local Models
+
+| Model | GPU | Backend | Quant / Config | VRAM Used | Default Context |
+| --- | --- | --- | --- | --- | --- |
+| **Qwen4-35B-A3B** (57B total w/ 20.5B Engram) | **NVIDIA T4** (16 GB) | `llamacpp` (default) | `UD-IQ2_XS` + `-ot per_layer_token_embd=CPU --load-mode mmap --lazy-mode on` | ~12.3 GB (1.6 GB RAM) | `16,384` |
+| **Qwen4-35B-A3B** (57B total w/ 20.5B Engram) | **NVIDIA L4** (24 GB) | `llamacpp` (default) | `UD-IQ4_XS` + Engram lazy-mmap on CPU/SSD | ~20.5 GB | `32,768` |
+| **Apex-35B-V1.0** (35B MoE / 3B active) | **NVIDIA L4** (24 GB) | `ollama` | `hf.co/Apexintelligence-AI/Apex-35B-V1.0-GGUF:IQ4_XS` | ~19.0 GB | `16,384` |
+| **Qwen3.5-9B** | **NVIDIA T4** (16 GB) | `ollama` | `qwen3.5:9b` (`q8_0` KV cache) | ~6.6 GB | `8,192` |
+| **Qwen3.5-9B** | **NVIDIA L4** (24 GB) | `ollama` / `vllm` | `qwen3.5:9b` (`q8_0` KV cache) or vLLM FP8 | ~7.1 GB / ~11 GB | `32,768` |
 
 ---
 

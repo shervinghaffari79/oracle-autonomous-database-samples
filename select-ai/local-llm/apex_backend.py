@@ -1902,7 +1902,7 @@ Important rules:
             if self.backend == "ollama":
                 payload["think"] = False
                 payload["reasoning_effort"] = "none"
-            elif self.backend == "vllm":
+            elif self.backend in ("vllm", "llamacpp"):
                 payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = tools

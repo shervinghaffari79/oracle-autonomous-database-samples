@@ -1,34 +1,51 @@
 #!/usr/bin/env bash
-# End-to-end Qwen3.5-9B local LLM server bootstrap for Oracle Autonomous Database Select AI.
+# End-to-end Local LLM server bootstrap for Interactive Report UI & Oracle Select AI.
 # Supports NVIDIA T4 (16 GB) and NVIDIA L4 (24 GB) GPUs (as well as A100/H100).
 #
+# Default configuration: Qwen4-35B-A3B (~57B total params: 35B MoE + 20.5B Engram table)
+# via llama-server with Engram lazy-mmap offloading so the full 35B MoE fits on a T4 GPU:
+#   - T4 (16 GB VRAM): UD-IQ2_XS (12.95 GB core on GPU + 11.52 GB Engram mmap on CPU/SSD)
+#   - L4 (24 GB VRAM): UD-IQ4_XS (20.52 GB core on GPU + 11.52 GB Engram mmap on CPU/SSD)
+#
 # Environment variables (all optional):
-#   BACKEND         ollama (default, best for both T4 & L4) | vllm (FP8 on L4, 4-bit bnb on T4)
-#   MODEL           Ollama: qwen3.5:9b (default) | vLLM: Qwen/Qwen3.5-9B (default)
-#   API_KEY         Bearer token required by Oracle DBMS_CLOUD_AI (auto-generated if empty)
+#   BACKEND         llamacpp (default, Qwen4-35B-A3B w/ Engram offload) | ollama | vllm
+#   QWEN4_QUANT     Unsloth Qwen4 quant for llamacpp (default: UD-IQ2_XS on T4, UD-IQ4_XS on L4+)
+#   HF_REPO         Hugging Face GGUF repo for llamacpp (default: unsloth/Qwen4-35B-A3B-GGUF)
+#   MODEL           Model alias/tag (llamacpp: auto | ollama: qwen3.5:9b | vllm: Qwen/Qwen3.5-9B)
+#   MODEL_DIR       Local GGUF storage directory (default: /content/models/qwen4-35b-a3b)
+#   API_KEY         Bearer token for Oracle DBMS_CLOUD_AI (auto-generated unless NO_AUTH=1)
+#   NO_AUTH         Set to 1 to disable Bearer auth for open public UI testing
 #   PROXY_PORT      Local OpenAI-compatible proxy port (default: 8000)
-#   THINKING_MODE   off (default, recommended for Select AI NL2SQL) | on
-#   TLS_MODE        cloudflared (default, instant HTTPS for Colab/dev) | caddy | none
+#   THINKING_MODE   off (default, recommended for NL2SQL & UI) | on
+#   TLS_MODE        auto (cloudflared -> pinggy -> localhostrun) | cloudflared | pinggy | localhostrun | caddy | none
 #   PUBLIC_HOST     Domain name when TLS_MODE=caddy (e.g. llm.internal.example.com)
-#   LOG_DIR         Log & state directory (default: /tmp/qwen35-server)
+#   LOG_DIR         Log & state directory (default: /tmp/local-llm-server)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKEND="${BACKEND:-ollama}"
+BACKEND="${BACKEND:-llamacpp}"
+HF_REPO="${HF_REPO:-unsloth/Qwen4-35B-A3B-GGUF}"
+MODEL_DIR="${MODEL_DIR:-/content/models/qwen4-35b-a3b}"
 PROXY_PORT="${PROXY_PORT:-8000}"
 THINKING_MODE="${THINKING_MODE:-off}"
 TLS_MODE="${TLS_MODE:-auto}"
 PUBLIC_HOST="${PUBLIC_HOST:-}"
-LOG_DIR="${LOG_DIR:-/tmp/qwen35-server}"
+NO_AUTH="${NO_AUTH:-0}"
+LOG_DIR="${LOG_DIR:-/tmp/local-llm-server}"
 STATE_FILE="${LOG_DIR}/endpoint.json"
 
 mkdir -p "${LOG_DIR}"
 
-# Generate a secure Bearer token if not provided
-if [[ -z "${API_KEY:-}" ]]; then
+# Generate a secure Bearer token unless NO_AUTH=1
+if [[ "${NO_AUTH}" == "1" || "${NO_AUTH}" == "true" ]]; then
+  API_KEY=""
+elif [[ -z "${API_KEY:-}" ]]; then
   API_KEY="sk-local-$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 fi
+
+# Ensure pure-python oracledb driver is available for direct Oracle DB connections
+python3 -c "import oracledb" >/dev/null 2>&1 || pip install -q oracledb >/dev/null 2>&1 || true
 
 # -----------------------------------------------------------------------------
 # 1. Detect NVIDIA GPU (T4 vs L4 vs other)
@@ -49,15 +66,25 @@ fi
 
 echo "[gpu] Detected: ${GPU_NAME} | VRAM: ${GPU_VRAM_MB} MiB | Compute Cap: ${GPU_CC} | Profile: ${GPU_TIER}"
 
-# Select default model per backend
-if [[ "${BACKEND}" == "ollama" ]]; then
+# Select default model & quant per backend and GPU tier
+if [[ "${BACKEND}" == "llamacpp" ]]; then
+  if [[ "${GPU_TIER}" == "l4_or_larger" ]]; then
+    QWEN4_QUANT="${QWEN4_QUANT:-UD-IQ4_XS}"
+    LLAMA_CTX="${LLAMA_CONTEXT_LENGTH:-32768}"
+  else
+    QWEN4_QUANT="${QWEN4_QUANT:-UD-IQ2_XS}"
+    LLAMA_CTX="${LLAMA_CONTEXT_LENGTH:-16384}"
+  fi
+  MODEL="${MODEL:-Qwen4-35B-A3B-${QWEN4_QUANT}}"
+  UPSTREAM_PORT=8001
+elif [[ "${BACKEND}" == "ollama" ]]; then
   MODEL="${MODEL:-qwen3.5:9b}"
   UPSTREAM_PORT=11434
 elif [[ "${BACKEND}" == "vllm" ]]; then
   MODEL="${MODEL:-Qwen/Qwen3.5-9B}"
   UPSTREAM_PORT=8001
 else
-  echo "[error] Unsupported BACKEND='${BACKEND}'. Expected 'ollama' or 'vllm'." >&2
+  echo "[error] Unsupported BACKEND='${BACKEND}'. Expected 'llamacpp', 'ollama', or 'vllm'." >&2
   exit 1
 fi
 
@@ -75,21 +102,129 @@ for pidfile in "${LOG_DIR}/tunnel.pid" "${LOG_DIR}/proxy.pid" "${LOG_DIR}/engine
 done
 
 # -----------------------------------------------------------------------------
-# 3. Start Inference Engine (Ollama or vLLM) tuned for T4 (16GB) vs L4 (24GB)
+# 3. Start Inference Engine (llamacpp / Ollama / vLLM)
 # -----------------------------------------------------------------------------
-if [[ "${BACKEND}" == "ollama" ]]; then
+install_ollama_if_missing() {
   if ! command -v ollama >/dev/null 2>&1; then
-    echo "[ollama] Installing Ollama..."
-    # Ensure zstd is available for newer Ollama tarballs
+    echo "[ollama] Installing Ollama (includes CUDA llama-server runtime)..."
     if ! command -v zstd >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
       apt-get update -qq && apt-get install -y -qq zstd pciutils >/dev/null 2>&1 || true
     fi
     curl -fsSL https://ollama.com/install.sh | sh
   fi
+}
 
-  # Tune KV cache & context window per GPU VRAM / host RAM tier:
-  # - T4 (16 GB VRAM, often 12.7 GB host RAM on Colab): 8192 context + 1 parallel slot avoids host OOM on cold load
-  # - L4 (24 GB VRAM, 53 GB host RAM): 32768 context comfortably
+if [[ "${BACKEND}" == "llamacpp" ]]; then
+  install_ollama_if_missing
+
+  LLAMA_BIN="${LLAMA_SERVER_BIN:-/usr/local/lib/ollama/llama-server}"
+  if [[ ! -x "${LLAMA_BIN}" ]]; then
+    LLAMA_BIN="$(command -v llama-server || true)"
+  fi
+  if [[ -z "${LLAMA_BIN}" || ! -x "${LLAMA_BIN}" ]]; then
+    echo "[error] llama-server binary not found." >&2
+    exit 1
+  fi
+
+  # Detect CUDA backend plugin (prefer cuda_v12 on T4 sm_75 for native kernels, else cuda_v13)
+  CUDA_VER=""
+  CUDA_CANDIDATES=("cuda_v12" "cuda_v13")
+  if [[ "${GPU_TIER}" == "l4_or_larger" ]]; then
+    CUDA_CANDIDATES=("cuda_v13" "cuda_v12")
+  fi
+  for ver in "${CUDA_CANDIDATES[@]}"; do
+    plugin="/usr/local/lib/ollama/${ver}/libggml-cuda.so"
+    [[ -f "${plugin}" ]] || continue
+    test_ld="/usr/lib64-nvidia:/usr/local/lib/ollama/${ver}:/usr/local/lib/ollama:${LD_LIBRARY_PATH:-}"
+    if LD_LIBRARY_PATH="${test_ld}" GGML_BACKEND_PATH="${plugin}" "${LLAMA_BIN}" --list-devices 2>&1 | grep -q "CUDA0"; then
+      CUDA_VER="${ver}"
+      break
+    fi
+  done
+  if [[ -z "${CUDA_VER}" ]]; then
+    echo "[error] Failed to detect CUDA0 in llama-server." >&2
+    exit 1
+  fi
+  echo "[llamacpp] Using ${CUDA_VER} plugin (/usr/local/lib/ollama/${CUDA_VER}/libggml-cuda.so)"
+
+  # Download 2-part Unsloth Qwen4-35B-A3B GGUF (part 1: 35B MoE core, part 2: 20.5B Engram table)
+  mkdir -p "${MODEL_DIR}"
+  if ! command -v aria2c >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq && apt-get install -y -qq aria2 >/dev/null 2>&1 || true
+  fi
+
+  PART1="Qwen4-35B-A3B-${QWEN4_QUANT}-00001-of-00002.gguf"
+  PART2="Qwen4-35B-A3B-${QWEN4_QUANT}-00002-of-00002.gguf"
+  BASE_DL="https://huggingface.co/${HF_REPO}/resolve/main/${QWEN4_QUANT}"
+
+  for fname in "${PART1}" "${PART2}"; do
+    dest="${MODEL_DIR}/${fname}"
+    if [[ -f "${dest}" ]] && [[ "$(stat -c%s "${dest}" 2>/dev/null || stat -f%z "${dest}")" -gt 1000000000 ]]; then
+      echo "[llamacpp] Cached: ${fname}"
+    else
+      echo "[llamacpp] Downloading ${fname} from ${HF_REPO}..."
+      if command -v aria2c >/dev/null 2>&1; then
+        aria2c -x 16 -s 16 -k 16M --summary-interval=5 --console-log-level=notice \
+          -d "${MODEL_DIR}" -o "${fname}" "${BASE_DL}/${fname}"
+      else
+        curl -fL --retry 3 -o "${dest}" "${BASE_DL}/${fname}"
+      fi
+    fi
+  done
+
+  pkill -f "llama-server" 2>/dev/null || true
+  sleep 1
+
+  LLAMA_ARGS=(
+    -m "${MODEL_DIR}/${PART1}"
+    --alias "${MODEL}"
+    --host 127.0.0.1
+    --port "${UPSTREAM_PORT}"
+    --no-webui
+    --jinja
+    -c "${LLAMA_CTX}"
+    -np 1
+    -ngl 99
+    --fit on
+    --load-mode mmap
+    --lazy-mode on
+    -ot "per_layer_token_embd=CPU"
+    --flash-attn on
+    --cache-type-k q8_0
+    --cache-type-v q8_0
+  )
+  if [[ "${THINKING_MODE}" == "off" ]]; then
+    LLAMA_ARGS+=(--reasoning off --reasoning-budget 0)
+  fi
+
+  echo "[llamacpp] Starting llama-server (${MODEL}, ctx=${LLAMA_CTX}, Engram lazy-mmap on CPU/SSD)..."
+  LD_LIBRARY_PATH="/usr/lib64-nvidia:/usr/local/lib/ollama/${CUDA_VER}:/usr/local/lib/ollama:${LD_LIBRARY_PATH:-}" \
+  GGML_BACKEND_PATH="/usr/local/lib/ollama/${CUDA_VER}/libggml-cuda.so" \
+  nohup "${LLAMA_BIN}" "${LLAMA_ARGS[@]}" </dev/null >"${LOG_DIR}/llama-server.log" 2>&1 &
+  echo $! >"${LOG_DIR}/engine.pid"
+
+  echo "[llamacpp] Waiting for llama-server readiness on 127.0.0.1:${UPSTREAM_PORT}..."
+  for i in $(seq 1 120); do
+    if curl -sf "http://127.0.0.1:${UPSTREAM_PORT}/health" | grep -q '"ok"'; then
+      break
+    fi
+    if ! kill -0 "$(cat "${LOG_DIR}/engine.pid")" 2>/dev/null; then
+      echo "[error] llama-server exited unexpectedly. Last 40 log lines:" >&2
+      tail -n 40 "${LOG_DIR}/llama-server.log" >&2
+      exit 1
+    fi
+    sleep 2
+  done
+
+  echo "[llamacpp] Warming up ${MODEL}..."
+  curl -sf "http://127.0.0.1:${UPSTREAM_PORT}/v1/chat/completions" \
+    -H "Content-Type: application/json" \
+    -d "{\"model\":\"${MODEL}\",\"messages\":[{\"role\":\"user\",\"content\":\"OK\"}],\"max_tokens\":4,\"temperature\":0.0}" \
+    >/dev/null || true
+
+elif [[ "${BACKEND}" == "ollama" ]]; then
+  install_ollama_if_missing
+
   if [[ "${GPU_TIER}" == "l4_or_larger" ]]; then
     OLLAMA_CTX="${OLLAMA_CONTEXT_LENGTH:-32768}"
   else
@@ -117,7 +252,7 @@ if [[ "${BACKEND}" == "ollama" ]]; then
     sleep 1
   done
 
-  echo "[ollama] Pulling model ${MODEL} (~6.6 GB for qwen3.5:9b)..."
+  echo "[ollama] Pulling model ${MODEL}..."
   OLLAMA_HOST="127.0.0.1:${UPSTREAM_PORT}" ollama pull "${MODEL}"
 
   echo "[ollama] Warming up ${MODEL} into GPU VRAM..."
@@ -128,7 +263,7 @@ if [[ "${BACKEND}" == "ollama" ]]; then
 
 elif [[ "${BACKEND}" == "vllm" ]]; then
   if ! command -v vllm >/dev/null 2>&1; then
-    echo "[vllm] Installing vLLM (>=0.17.0 for Qwen3.5-9B)..."
+    echo "[vllm] Installing vLLM..."
     if command -v uv >/dev/null 2>&1; then
       uv pip install --system --quiet "vllm>=0.17.0" bitsandbytes
     else
@@ -155,11 +290,9 @@ elif [[ "${BACKEND}" == "vllm" ]]; then
   fi
 
   if [[ "${GPU_TIER}" == "l4_or_larger" ]]; then
-    # L4 (24 GB, sm_89): native BF16 + FP8 (~11 GB weights, ample 32K KV cache)
     echo "[vllm] Configuring for L4/24GB+ GPU (FP8 + BF16, max-model-len=32768)..."
     VLLM_ARGS+=(--dtype bfloat16 --quantization fp8 --max-model-len 32768)
   else
-    # T4 (16 GB, sm_75): no BF16/FP8 hardware -> float16 + 4-bit bitsandbytes (~6.5 GB)
     echo "[vllm] Configuring for T4/16GB GPU (FP16 + 4-bit bitsandbytes, max-model-len=16384)..."
     VLLM_ARGS+=(--dtype half --quantization bitsandbytes --load-format bitsandbytes --max-model-len 16384 --enforce-eager)
   fi
@@ -183,9 +316,9 @@ elif [[ "${BACKEND}" == "vllm" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# 4. Start Authenticated OpenAI-Compatible Proxy (Port 8000)
+# 4. Start OpenAI-Compatible Proxy + Interactive Report UI (Port 8000)
 # -----------------------------------------------------------------------------
-echo "[proxy] Starting OpenAI-compatible Bearer-auth proxy on 127.0.0.1:${PROXY_PORT}..."
+echo "[proxy] Starting OpenAI-compatible proxy on 127.0.0.1:${PROXY_PORT}..."
 UPSTREAM_URL="http://127.0.0.1:${UPSTREAM_PORT}" \
 UPSTREAM_BACKEND="${BACKEND}" \
 API_KEY="${API_KEY}" \
@@ -204,10 +337,22 @@ for i in $(seq 1 15); do
 done
 
 # -----------------------------------------------------------------------------
-# 5. Expose over HTTPS (Required by Oracle Autonomous Database DBMS_CLOUD_AI)
+# 5. Expose over HTTPS (Required by Oracle Autonomous Database & Public UI)
 # -----------------------------------------------------------------------------
 HTTPS_URL=""
 AI_ENDPOINT_HOST=""
+
+wait_https_health() {
+  local url="$1"
+  local attempts="${2:-12}"
+  for _ in $(seq 1 "${attempts}"); do
+    if curl -sf --max-time 5 "${url}/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
 
 start_cloudflared_quick() {
   local cf_bin="${LOG_DIR}/cloudflared"
@@ -229,17 +374,51 @@ start_cloudflared_quick() {
   for _ in $(seq 1 20); do
     HTTPS_URL="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "${LOG_DIR}/cloudflared.log" 2>/dev/null | head -n 1 || true)"
     if [[ -n "${HTTPS_URL}" ]]; then
-      return 0
+      if wait_https_health "${HTTPS_URL}" 8; then
+        return 0
+      fi
+      echo "[tls] Cloudflare Quick Tunnel DNS not reachable yet (${HTTPS_URL})."
+      break
     fi
     if grep -q "status 429" "${LOG_DIR}/cloudflared.log" 2>/dev/null; then
       echo "[tls] Cloudflare Quick Tunnel returned HTTP 429 (shared IP rate limit)."
-      kill "$(cat "${LOG_DIR}/tunnel.pid")" 2>/dev/null || true
-      return 1
+      break
     fi
     sleep 1
   done
 
   kill "$(cat "${LOG_DIR}/tunnel.pid")" 2>/dev/null || true
+  HTTPS_URL=""
+  return 1
+}
+
+start_pinggy() {
+  echo "[tls] Starting Pinggy SSH HTTPS tunnel (HTTPS -> http://127.0.0.1:${PROXY_PORT})..."
+  rm -f "${LOG_DIR}/pinggy.log"
+  nohup ssh -p 443 \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=20 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -R "0:127.0.0.1:${PROXY_PORT}" \
+            a.pinggy.io \
+    </dev/null >"${LOG_DIR}/pinggy.log" 2>&1 &
+  echo $! >"${LOG_DIR}/tunnel.pid"
+
+  for _ in $(seq 1 20); do
+    HTTPS_URL="$(grep -oE 'https://[a-zA-Z0-9.-]+\.(run\.pinggy-free\.link|a\.free\.pinggy\.link|free\.pinggy\.net)' "${LOG_DIR}/pinggy.log" 2>/dev/null | head -n 1 || true)"
+    if [[ -n "${HTTPS_URL}" ]]; then
+      if wait_https_health "${HTTPS_URL}" 10; then
+        return 0
+      fi
+      break
+    fi
+    sleep 1
+  done
+
+  kill "$(cat "${LOG_DIR}/tunnel.pid")" 2>/dev/null || true
+  HTTPS_URL=""
   return 1
 }
 
@@ -258,38 +437,47 @@ start_localhostrun() {
   for _ in $(seq 1 25); do
     HTTPS_URL="$(grep -oE 'https://[a-z0-9.-]+\.lhr\.life' "${LOG_DIR}/localhostrun.log" 2>/dev/null | head -n 1 || true)"
     if [[ -n "${HTTPS_URL}" ]]; then
-      return 0
+      if wait_https_health "${HTTPS_URL}" 10; then
+        return 0
+      fi
+      break
     fi
     sleep 1
   done
 
   kill "$(cat "${LOG_DIR}/tunnel.pid")" 2>/dev/null || true
+  HTTPS_URL=""
   return 1
 }
 
-if [[ "${TLS_MODE}" == "auto" || "${TLS_MODE}" == "cloudflared" ]]; then
+if [[ "${TLS_MODE}" == "auto" ]]; then
   if ! start_cloudflared_quick; then
-    if [[ "${TLS_MODE}" == "auto" ]]; then
+    echo "[tls] Falling back to Pinggy HTTPS tunnel..."
+    if ! start_pinggy; then
       echo "[tls] Falling back to localhost.run HTTPS tunnel..."
       start_localhostrun || {
-        echo "[error] Both Cloudflare Quick Tunnel and localhost.run failed." >&2
+        echo "[error] All HTTPS tunnels (cloudflared, pinggy, localhost.run) failed." >&2
         exit 1
       }
-    else
-      echo "[error] Failed to acquire Cloudflare tunnel URL. Log:" >&2
-      cat "${LOG_DIR}/cloudflared.log" >&2
-      exit 1
     fi
   fi
-
   AI_ENDPOINT_HOST="${HTTPS_URL#https://}"
-  echo "[tls] Waiting for HTTPS endpoint ${HTTPS_URL}/health ..."
-  for _ in $(seq 1 20); do
-    if curl -sf "${HTTPS_URL}/health" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 2
-  done
+
+elif [[ "${TLS_MODE}" == "cloudflared" ]]; then
+  start_cloudflared_quick || {
+    echo "[error] Failed to acquire Cloudflare tunnel URL." >&2
+    cat "${LOG_DIR}/cloudflared.log" >&2
+    exit 1
+  }
+  AI_ENDPOINT_HOST="${HTTPS_URL#https://}"
+
+elif [[ "${TLS_MODE}" == "pinggy" ]]; then
+  start_pinggy || {
+    echo "[error] Failed to acquire Pinggy tunnel URL." >&2
+    cat "${LOG_DIR}/pinggy.log" >&2
+    exit 1
+  }
+  AI_ENDPOINT_HOST="${HTTPS_URL#https://}"
 
 elif [[ "${TLS_MODE}" == "localhostrun" ]]; then
   start_localhostrun || {
@@ -298,13 +486,6 @@ elif [[ "${TLS_MODE}" == "localhostrun" ]]; then
     exit 1
   }
   AI_ENDPOINT_HOST="${HTTPS_URL#https://}"
-  echo "[tls] Waiting for HTTPS endpoint ${HTTPS_URL}/health ..."
-  for _ in $(seq 1 20); do
-    if curl -sf "${HTTPS_URL}/health" >/dev/null 2>&1; then
-      break
-    fi
-    sleep 2
-  done
 
 elif [[ "${TLS_MODE}" == "caddy" ]]; then
   if [[ -z "${PUBLIC_HOST}" ]]; then
@@ -325,7 +506,7 @@ else
   AI_ENDPOINT_HOST="127.0.0.1:${PROXY_PORT}"
 fi
 
-# Save machine-readable connection info (restrict permissions since it contains API_KEY)
+# Save machine-readable connection info (restrict permissions since it may contain API_KEY)
 umask 077
 python3 - <<PY
 import json
@@ -337,6 +518,7 @@ info = {
     "model": "${MODEL}",
     "thinking_mode": "${THINKING_MODE}",
     "tls_mode": "${TLS_MODE}",
+    "auth_enabled": bool("${API_KEY}"),
     "base_url": "${HTTPS_URL}",
     "ai_endpoint_host": "${AI_ENDPOINT_HOST}",
     "api_key": "${API_KEY}",
@@ -348,13 +530,13 @@ PY
 
 echo ""
 echo "========================================================================"
-echo " Qwen3.5-9B Server Ready for Oracle Autonomous Database Select AI"
+echo " ${MODEL} Server Ready for Interactive Report UI & Oracle Select AI"
 echo "========================================================================"
 echo " GPU:           ${GPU_NAME} (${GPU_VRAM_MB} MiB)"
 echo " Backend:       ${BACKEND} | Model: ${MODEL} | Thinking: ${THINKING_MODE}"
 echo " HTTPS Base:    ${HTTPS_URL}"
 echo " Endpoint Host: ${AI_ENDPOINT_HOST}"
-echo " API Key:       ${API_KEY}"
+echo " Auth:          $([[ -n "${API_KEY}" ]] && echo "Bearer API Key (${API_KEY})" || echo "Disabled (open UI)")"
 echo " State File:    ${STATE_FILE}"
 echo "------------------------------------------------------------------------"
 echo " Paste into select-ai/sql/config.sql:"
