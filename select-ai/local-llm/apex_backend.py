@@ -1675,6 +1675,260 @@ class ApexSelectAIBackend:
                 pass
         return samples
 
+    def _db_attribution_meta(self) -> tuple[str, str]:
+        mode = self._active_db_mode()
+        if mode == "oracle" and self.oracle_info:
+            return "Oracle Database", f"Oracle ({self.oracle_info['owner']}@{self.oracle_info['dsn']})"
+        if mode == "sqlite_file" and self.sqlite_file_info:
+            return "SQLite", f"SQLite ({self.sqlite_file_info['label']})"
+        binfo = BUILTIN_DBS.get(self.active_builtin_id, {})
+        return "SQLite", binfo.get("label_en") or self.active_builtin_id
+
+    def _tables_in_sql(self, sql: str, valid_tables: list[str], fallback_table: str = "") -> list[str]:
+        if not sql:
+            return [fallback_table] if fallback_table else []
+        found = []
+        up = sql.upper()
+        for t in valid_tables:
+            if re.search(rf'(?:^|[^A-Z0-9_"]){re.escape(t.upper())}(?:[^A-Z0-9_"]|$)', up):
+                found.append(t)
+        if not found and fallback_table:
+            found.append(fallback_table)
+        return found
+
+    def _build_attribution(
+        self,
+        *,
+        status: str,
+        verified: bool,
+        tables_used: list[str] | None = None,
+        row_count: int | None = None,
+        sql_executed: str = "",
+        chart_sql: str = "",
+        sql_repaired: bool = False,
+        filters_applied: list[str] | None = None,
+        assumptions: list[str] | None = None,
+        steps: list[dict] | None = None,
+        citations: list[dict] | None = None,
+    ) -> dict:
+        db_engine, db_label = self._db_attribution_meta()
+        return {
+            "status": status,
+            "verified": bool(verified),
+            "model": self.model,
+            "backend": self.backend,
+            "db_engine": db_engine,
+            "db_label": db_label,
+            "tables_used": [t for t in (tables_used or []) if t],
+            "row_count": row_count,
+            "sql_executed": sql_executed or "",
+            "chart_sql": chart_sql or "",
+            "sql_repaired": bool(sql_repaired),
+            "filters_applied": [f for f in (filters_applied or []) if f],
+            "assumptions": [a for a in (assumptions or []) if a],
+            "steps": steps or [],
+            "citations": citations or [],
+        }
+
+    def _detect_report_ambiguity(
+        self,
+        prompt: str,
+        table_meta: dict,
+        samples: dict[str, list],
+        cur_chart_cfg: dict,
+        lang: str,
+    ) -> dict | None:
+        """
+        Deterministic guard for clearly underspecified report commands so the agent asks
+        schema-grounded clarifying questions instead of guessing blindly.
+        Returns a clarification payload or None when the command is specific enough.
+        """
+        p = prompt.strip()
+        pl = p.lower()
+        cols = table_meta.get("column_meta") or []
+        if not cols:
+            return None
+
+        # Check if user explicitly referenced any column name or Persian/English label
+        mentioned_cols = []
+        for c in cols:
+            names = [c["name"].lower(), (c.get("label_en") or "").lower(), (c.get("label_fa") or "").lower()]
+            if any(n and len(n) >= 2 and n in pl for n in names):
+                mentioned_cols.append(c)
+
+        cat_cols = [c for c in cols if not c["is_numeric"] and c["name"].upper() != "ID" and not c["name"].upper().endswith("_ID")]
+        num_cols = [
+            c for c in cols
+            if c["is_numeric"]
+            and c["name"].upper() != "ID"
+            and not c["name"].upper().endswith("_ID")
+            and "NUMBER" not in c["name"].upper()
+        ] or [c for c in cols if c["is_numeric"] and c["name"].upper() != "ID"]
+        status_col = next((c for c in cols if "status" in c["name"].lower()), None)
+
+        # Case 1: User says "filter/sort by name" when both ENGLISH_NAME and PERSIAN_NAME exist
+        has_en_name = any(c["name"].upper() == "ENGLISH_NAME" for c in cols)
+        has_fa_name = any(c["name"].upper() == "PERSIAN_NAME" for c in cols)
+        if has_en_name and has_fa_name:
+            asks_generic_name = (
+                bool(re.search(r"\bname\b", pl)) and not any(k in pl for k in ("english", "persian", "farsi"))
+            ) or (
+                ("نام" in p) and not any(k in p for k in ("انگلیسی", "فارسی"))
+            )
+            if asks_generic_name and any(k in pl for k in ("filter", "search", "empty", "null", "sort", "group", "chart", "فیلتر", "جستجو", "مرتب", "نمودار", "خالی", "تهی")):
+                if lang == "fa":
+                    return {
+                        "original_prompt": prompt,
+                        "question": "این جدول دو ستون «نام انگلیسی» و «نام فارسی» دارد. کدام ستون مدنظر شماست؟",
+                        "reason": "هر دو ستون نام انگلیسی و نام فارسی در جدول وجود دارند.",
+                        "options": [
+                            {"label": "فیلتر بر اساس نام فارسی (غیرتهی)", "prompt": "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده"},
+                            {"label": "فیلتر بر اساس نام انگلیسی (غیرتهی)", "prompt": "آنهایی که نام انگلیسی دارند را بصورت لیست نمایش بده"},
+                            {"label": "مرتب‌سازی بر اساس نام فارسی", "prompt": "ردیف‌ها را بر اساس نام فارسی مرتب کن"},
+                        ],
+                    }
+                return {
+                    "original_prompt": prompt,
+                    "question": "This table has both English Name and Persian Name columns. Which one would you like to use?",
+                    "reason": "Multiple name columns matched your request (ENGLISH_NAME, PERSIAN_NAME).",
+                    "options": [
+                        {"label": "Use Persian Name (non-empty)", "prompt": "Show rows where PERSIAN_NAME is not empty as a list"},
+                        {"label": "Use English Name (non-empty)", "prompt": "Show rows where ENGLISH_NAME is not empty as a list"},
+                        {"label": "Sort by English Name", "prompt": "Sort rows ascending by ENGLISH_NAME"},
+                    ],
+                }
+
+        # Case 2: Generic "filter by status" / "فیلتر وضعیت" without specifying WHICH status value
+        if status_col and status_col["name"] in samples:
+            vals = [str(v) for v in samples[status_col["name"]][:4]]
+            asks_status = ("status" in pl or "وضعیت" in p) and any(k in pl for k in ("filter", "only", "show", "فیلتر", "فقط", "نشان", "نمایش"))
+            mentions_val = any(v.lower() in pl for v in vals)
+            asks_chart_or_group = any(k in pl for k in ("chart", "pie", "bar", "line", "doughnut", "group", "count", "نمودار", "گروه", "تعداد"))
+            if asks_status and not mentions_val and not asks_chart_or_group and len(vals) >= 2:
+                if lang == "fa":
+                    opts = [{"label": f"وضعیت = {v}", "prompt": f"فقط ردیف‌هایی که وضعیت آنها {v} است را نمایش بده"} for v in vals[:3]]
+                    opts.append({"label": "نمودار دایره‌ای بر اساس وضعیت", "prompt": "تعداد ردیف‌ها را بر اساس وضعیت بصورت نمودار دایره‌ای نمایش بده"})
+                    return {
+                        "original_prompt": prompt,
+                        "question": f"کدام مقدار از ستون «{status_col['label_fa']}» را می‌خواهید فیلتر کنید؟",
+                        "reason": f"مقادیر موجود در دیتابیس: {', '.join(vals)}",
+                        "options": opts,
+                    }
+                opts = [{"label": f"Status = {v}", "prompt": f"Filter rows where {status_col['name']} equals {v}"} for v in vals[:3]]
+                opts.append({"label": "Pie chart by Status", "prompt": f"Show a pie chart of row count grouped by {status_col['name']}"})
+                return {
+                    "original_prompt": prompt,
+                    "question": f"Which {status_col['label_en']} value would you like to filter on?",
+                    "reason": f"Available values in {table_meta['name']}: {', '.join(vals)}",
+                    "options": opts,
+                }
+
+        # Case 3: Bare / underspecified chart request with no prior chart and no column mentioned
+        bare_chart = bool(
+            re.fullmatch(
+                r"(?:show\s+)?(?:a\s+|me\s+a\s+)?(?:chart|graph|plot|visualize|visualization)(?:\s+please)?[.?!]?",
+                pl,
+            )
+            or re.fullmatch(r"(?:نمایش\s+|یک\s+)?نمودار(?:\s+بکش|\s+نشان\s+بده|\s+نمایش\s+بده)?[.؟!]?", p)
+        )
+        if bare_chart and not cur_chart_cfg.get("enabled") and not mentioned_cols:
+            c1 = cat_cols[0] if cat_cols else cols[0]
+            c2 = cat_cols[1] if len(cat_cols) > 1 else c1
+            n1 = num_cols[0] if num_cols else None
+            if lang == "fa":
+                opts = [
+                    {"label": f"نمودار دایره‌ای بر اساس {c1['label_fa']}", "prompt": f"تعداد ردیف‌ها را بر اساس {c1['label_fa']} بصورت نمودار دایره‌ای نمایش بده"},
+                    {"label": f"نمودار میله‌ای بر اساس {c2['label_fa']}", "prompt": f"تعداد ردیف‌ها را بر اساس {c2['label_fa']} بصورت نمودار میله‌ای نمایش بده"},
+                ]
+                if n1:
+                    opts.append({"label": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}", "prompt": f"مجموع {n1['label_fa']} را بر اساس {c1['label_fa']} بصورت نمودار میله‌ای نمایش بده"})
+                return {
+                    "original_prompt": prompt,
+                    "question": f"نمودار جدول {table_meta['name']} بر اساس کدام ستون و معیار رسم شود؟",
+                    "reason": "ستون دسته‌بندی یا معیار عددی در درخواست مشخص نشده است.",
+                    "options": opts,
+                }
+            opts = [
+                {"label": f"Pie chart: count by {c1['label_en']}", "prompt": f"Show a pie chart of row count grouped by {c1['name']}"},
+                {"label": f"Bar chart: count by {c2['label_en']}", "prompt": f"Show a bar chart of row count grouped by {c2['name']}"},
+            ]
+            if n1:
+                opts.append({"label": f"Bar chart: sum of {n1['label_en']} by {c1['label_en']}", "prompt": f"Show a bar chart of sum of {n1['name']} grouped by {c1['name']}"})
+            return {
+                "original_prompt": prompt,
+                "question": f"Which column and metric should the {table_meta['name']} chart visualize?",
+                "reason": "No grouping dimension or numeric metric was specified.",
+                "options": opts,
+            }
+
+        # Case 4: Generic "top / highest / best / بیشترین" with multiple numeric metrics and none named
+        bare_top = (
+            bool(re.search(r"\b(top|highest|largest|best|rank|sort)\b", pl))
+            or any(k in p for k in ("بیشترین", "برترین", "بالاترین", "مرتب"))
+        )
+        if bare_top and not mentioned_cols and len(num_cols) >= 2 and not any(k in pl for k in ("all", "clear", "reset", "همه", "پاک")):
+            if lang == "fa":
+                opts = [
+                    {"label": f"برترین‌ها بر اساس {nc['label_fa']}", "prompt": f"ردیف‌ها را بر اساس {nc['label_fa']} بصورت نزولی مرتب کن"}
+                    for nc in num_cols[:3]
+                ]
+                return {
+                    "original_prompt": prompt,
+                    "question": "رتبه‌بندی بر اساس کدام ستون عددی انجام شود؟",
+                    "reason": f"چند ستون عددی در {table_meta['name']} وجود دارد.",
+                    "options": opts,
+                }
+            opts = [
+                {"label": f"Rank by {nc['label_en']} (highest first)", "prompt": f"Sort {table_meta['name']} descending by {nc['name']}"}
+                for nc in num_cols[:3]
+            ]
+            return {
+                "original_prompt": prompt,
+                "question": f"Which metric in {table_meta['name']} should I rank by?",
+                "reason": f"Multiple numeric columns exist ({', '.join(c['name'] for c in num_cols[:4])}).",
+                "options": opts,
+            }
+
+        return None
+
+    def _detect_chat_ambiguity(self, prompt: str, valid_tables: list[str], history: list, lang: str) -> dict | None:
+        if history or len(valid_tables) < 2:
+            return None
+        p = prompt.strip()
+        pl = p.lower()
+        mentions_table = any(t.lower() in pl for t in valid_tables)
+        if mentions_table:
+            return None
+        # Catch super-generic multi-table prompts like "show top records" / "how many rows" / "show summary"
+        generic = bool(
+            re.fullmatch(
+                r"(?:show\s+)?(?:me\s+)?(?:the\s+)?(?:top\s+\d*\s*)?(?:records|rows|data|summary|stats|count|report|chart|everything|overview)[.?!]?",
+                pl,
+            )
+            or re.fullmatch(r"(?:نمایش\s+)?(?:آمار|گزارش|خلاصه|تعداد\s+ردیف(?:‌ها)?|برترین(?:‌ها)?|نمودار)[.؟!]?", p)
+        )
+        if not generic:
+            return None
+        if lang == "fa":
+            return {
+                "original_prompt": prompt,
+                "question": "کدام جدول از پایگاه داده مدنظر شماست؟",
+                "reason": f"چند جدول فعال وجود دارد: {', '.join(valid_tables[:5])}",
+                "options": [
+                    {"label": f"خلاصه و تعداد ردیف‌های {t}", "prompt": f"تعداد ردیف‌ها و خلاصه داده‌های جدول {t} را نشان بده"}
+                    for t in valid_tables[:4]
+                ],
+            }
+        return {
+            "original_prompt": prompt,
+            "question": "Which table in the active database would you like to query?",
+            "reason": f"Multiple tables are available: {', '.join(valid_tables[:5])}",
+            "options": [
+                {"label": f"Analyze {t} (row count & breakdown)", "prompt": f"Show total row count and a summary breakdown for table {t}"}
+                for t in valid_tables[:4]
+            ],
+        }
+
     def handle_report_ai_search(self, payload: dict) -> dict:
         """
         Natural-language "Search with AI" for the Interactive Report.
@@ -1683,7 +1937,9 @@ class ApexSelectAIBackend:
           - View mode (`report` vs `chart`)
           - Chart config (all 9 types, label_column, value_column, aggregation, extra_column, title)
           - Sorting & visible columns
-          - Optional cross-table `custom_sql` fallback if the user asks across multiple tables
+          - Interactive clarification (`action: "clarify"`) when a prompt is genuinely ambiguous
+          - Optional cross-table `custom_sql` fallback with 1-shot SQL self-repair
+          - Deterministic `attribution` provenance metadata on every response
         """
         t_start = time.time()
         prompt = (payload.get("prompt") or "").strip()
@@ -1702,8 +1958,56 @@ class ApexSelectAIBackend:
         cur_sort_by = payload.get("sort_by") or ""
         cur_sort_dir = payload.get("sort_dir") or "asc"
         cur_vis_cols = payload.get("visible_columns") or [c["name"] for c in table_meta["column_meta"]]
+        clar_ctx = payload.get("clarification_context") or None
+        force_execute = bool(payload.get("force_execute", False))
 
+        steps = []
         samples = self._sample_column_values(table_meta, is_oracle)
+        steps.append(
+            {
+                "phase": "schema",
+                "label": f"Inspected {tname} ({len(table_meta['column_meta'])} columns, {len(samples)} sampled)",
+                "status": "ok",
+            }
+        )
+
+        # Deterministic ambiguity guard (skipped if user is already answering a clarification or force_execute=True)
+        if not clar_ctx and not force_execute:
+            amb = self._detect_report_ambiguity(prompt, table_meta, samples, cur_chart_cfg, lang)
+            if amb:
+                steps.append({"phase": "ambiguity", "label": amb["reason"], "status": "warn"})
+                cur_state = self.run_report_query(
+                    {
+                        "table": tname,
+                        "lang": lang,
+                        "filters": cur_filters,
+                        "sort_by": cur_sort_by,
+                        "sort_dir": cur_sort_dir,
+                        "visible_columns": cur_vis_cols,
+                        "page": 1,
+                        "page_size": int(payload.get("page_size") or 15),
+                        "chart_config": cur_chart_cfg if cur_chart_cfg.get("enabled") else None,
+                    }
+                )
+                cur_state["view"] = cur_view if (cur_view == "chart" and cur_state.get("chart")) else "report"
+                cur_state["chart_config"] = cur_chart_cfg if cur_chart_cfg.get("enabled") else None
+                cur_state["needs_clarification"] = True
+                cur_state["clarification"] = amb
+                cur_state["ai_action"] = "clarify"
+                cur_state["ai_answer"] = amb["question"]
+                cur_state["ai_latency_s"] = round(time.time() - t_start, 2)
+                cur_state["llm_latency_s"] = 0.0
+                cur_state["attribution"] = self._build_attribution(
+                    status="clarification_needed",
+                    verified=False,
+                    tables_used=[tname],
+                    row_count=cur_state.get("total_rows"),
+                    sql_executed=cur_state.get("sql") or "",
+                    filters_applied=[f.get("label", "") for f in cur_filters if f.get("enabled", True)],
+                    steps=steps,
+                )
+                return cur_state
+
         cols_desc = []
         for c in table_meta["column_meta"]:
             entry = {
@@ -1735,7 +2039,7 @@ Current report state:
 
 Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with this schema:
 {{
-  "action": "report_update" | "custom_sql",
+  "action": "report_update" | "custom_sql" | "clarify",
   "view": "report" | "chart",
   "filters_action": "keep" | "replace" | "add" | "clear",
   "filters": [
@@ -1763,19 +2067,37 @@ Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with 
     "title": "<short chart title in {'Persian' if lang == 'fa' else 'English'}>"
   }},
   "custom_sql": "" or "<ONLY if the query requires joining OTHER tables not in {tname}; must be read-only {dialect}>",
-  "answer": "<1 short sentence confirming what changed, in {'Persian' if lang == 'fa' else 'English'}>"
+  "assumptions": ["<short explicit assumption if any default was chosen, else empty list>"],
+  "clarification": null or {{
+    "question": "<concise clarifying question in {'Persian' if lang == 'fa' else 'English'}>",
+    "reason": "<brief explanation of the ambiguity>",
+    "options": [
+      {{"label": "<short button label>", "prompt": "<complete unambiguous command to run if user clicks this option>"}}
+    ]
+  }},
+  "answer": "<1 short sentence confirming what changed, or the clarifying question, in {'Persian' if lang == 'fa' else 'English'}>"
 }}
 
 Important rules:
-1. Prefer "action": "report_update" whenever the question can be answered on the active table "{tname}".
-2. If the user asks to filter rows and view as a list/table (e.g. "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" / "show rows with non-empty X as a list"), set "view": "report", "filters_action": "replace", and add the filter chip (e.g. op="is_not_null", label="نام فارسی تهی نباشد").
-3. If the user asks to show a chart (pie/bar/line/doughnut/radar/polarArea/scatter/bubble) while filters are already active (e.g. "بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"), set "filters_action": "keep", "view": "chart", and populate "chart_config". When the user asks to ALSO show another column (e.g. page number / شماره صفحه) on a chart, set "extra_column" to that column name (e.g. "PAGE_NUMBER")!
-4. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
-5. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
-6. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
+1. Prefer "action": "report_update" whenever the question can be answered unambiguously on the active table "{tname}".
+2. Use "action": "clarify" ONLY when the command is genuinely ambiguous (e.g., multiple columns or status values could match and guessing risks wrong results, or a metric/axis is completely missing). Provide 2 to 4 concrete clickable options grounded in the real columns/sample_values above. Do NOT ask for clarification when the command is clear!
+3. If the user asks to filter rows and view as a list/table (e.g. "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" / "show rows with non-empty X as a list"), set "view": "report", "filters_action": "replace", and add the filter chip (e.g. op="is_not_null", label="نام فارسی تهی نباشد").
+4. If the user asks to show a chart (pie/bar/line/doughnut/radar/polarArea/scatter/bubble) while filters are already active (e.g. "بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"), set "filters_action": "keep", "view": "chart", and populate "chart_config". When the user asks to ALSO show another column (e.g. page number / شماره صفحه) on a chart, set "extra_column" to that column name (e.g. "PAGE_NUMBER")!
+5. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
+6. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
+7. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
 """
 
-        user_content = f"User command: {prompt}"
+        if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
+            user_content = (
+                f"Original ambiguous command: {clar_ctx.get('original_prompt')}\n"
+                f"Clarification question asked: {clar_ctx.get('question', '')}\n"
+                f"User's clarification answer: {prompt}\n"
+                "Now resolve and execute with action='report_update' or 'custom_sql' (do NOT ask for clarification again)."
+            )
+            steps.append({"phase": "ambiguity", "label": f"Applied user clarification: {prompt[:60]}", "status": "ok"})
+        else:
+            user_content = f"User command: {prompt}"
         if len(valid_tables) > 1:
             user_content += f"\n\nFull DB schema (only needed if cross-table custom_sql is required):\n{schema_ddl[:3500]}"
 
@@ -1785,13 +2107,64 @@ Important rules:
                 {"role": "user", "content": user_content},
             ],
             temperature=0.0,
-            max_tokens=512,
+            max_tokens=640,
         )
 
         plan = _extract_json_object(msg.get("content") or "")
         col_lookup = {c["name"].lower(): c for c in table_meta["column_meta"]}
-
         action = str(plan.get("action") or "report_update").lower()
+
+        steps.append({"phase": "llm", "label": f"Planned '{action}' via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"})
+
+        # Handle LLM-initiated clarification cleanly without clobbering current grid
+        if action == "clarify" and not force_execute and not clar_ctx:
+            raw_clar = plan.get("clarification") if isinstance(plan.get("clarification"), dict) else {}
+            q_txt = str(raw_clar.get("question") or plan.get("answer") or "").strip()
+            opts = []
+            for o in (raw_clar.get("options") or [])[:4]:
+                if isinstance(o, dict) and o.get("label"):
+                    opts.append({"label": str(o["label"]).strip(), "prompt": str(o.get("prompt") or o["label"]).strip()})
+            if q_txt and opts:
+                clar_obj = {
+                    "original_prompt": prompt,
+                    "question": q_txt,
+                    "reason": str(raw_clar.get("reason") or "").strip(),
+                    "options": opts,
+                }
+                steps.append({"phase": "ambiguity", "label": clar_obj["reason"] or "Requested user clarification", "status": "warn"})
+                cur_state = self.run_report_query(
+                    {
+                        "table": tname,
+                        "lang": lang,
+                        "filters": cur_filters,
+                        "sort_by": cur_sort_by,
+                        "sort_dir": cur_sort_dir,
+                        "visible_columns": cur_vis_cols,
+                        "page": 1,
+                        "page_size": int(payload.get("page_size") or 15),
+                        "chart_config": cur_chart_cfg if cur_chart_cfg.get("enabled") else None,
+                    }
+                )
+                cur_state["view"] = cur_view if (cur_view == "chart" and cur_state.get("chart")) else "report"
+                cur_state["chart_config"] = cur_chart_cfg if cur_chart_cfg.get("enabled") else None
+                cur_state["needs_clarification"] = True
+                cur_state["clarification"] = clar_obj
+                cur_state["ai_action"] = "clarify"
+                cur_state["ai_answer"] = q_txt
+                cur_state["ai_latency_s"] = round(time.time() - t_start, 2)
+                cur_state["llm_latency_s"] = round(llm_dt, 2)
+                cur_state["attribution"] = self._build_attribution(
+                    status="clarification_needed",
+                    verified=False,
+                    tables_used=[tname],
+                    row_count=cur_state.get("total_rows"),
+                    sql_executed=cur_state.get("sql") or "",
+                    filters_applied=[f.get("label", "") for f in cur_filters if f.get("enabled", True)],
+                    steps=steps,
+                )
+                return cur_state
+            action = "report_update"
+
         view = "chart" if str(plan.get("view") or cur_view).lower() == "chart" else "report"
 
         # Merge filters cleanly
@@ -1825,7 +2198,6 @@ Important rules:
         elif f_action == "replace":
             final_filters = cleaned_new
         elif f_action == "add":
-            # Avoid exact duplicates
             existing_keys = {(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters}
             final_filters = list(cur_filters)
             for nf in cleaned_new:
@@ -1835,7 +2207,7 @@ Important rules:
         else:
             final_filters = list(cur_filters)
 
-        # Merge chart config cleanly (preserving previous chart axes on follow-ups like "نمودار میله ای هم")
+        # Merge chart config cleanly
         plan_chart = plan.get("chart_config")
         if isinstance(plan_chart, dict) and plan_chart:
             merged_chart = dict(cur_chart_cfg) if isinstance(cur_chart_cfg, dict) else {}
@@ -1864,27 +2236,86 @@ Important rules:
         if custom_sql and not _is_readonly_select(custom_sql):
             custom_sql = ""
 
-        report_result = self.run_report_query(
+        sql_repaired = False
+        query_payload = {
+            "table": tname,
+            "lang": lang,
+            "filters": final_filters,
+            "sort_by": sort_by,
+            "sort_dir": sort_dir,
+            "visible_columns": vis_cols,
+            "page": 1,
+            "page_size": int(payload.get("page_size") or 15),
+            "chart_config": merged_chart if merged_chart.get("enabled") else None,
+            "custom_sql": custom_sql,
+        }
+        try:
+            report_result = self.run_report_query(query_payload)
+        except Exception as exec_err:
+            if custom_sql:
+                # 1-shot SQL self-repair for cross-table custom_sql
+                rep_prompt = (
+                    f"The following {dialect} query failed with error: {exec_err}\n"
+                    f"Failed SQL:\n{custom_sql}\n\nSchema:\n{schema_ddl[:3500]}\n"
+                    "Return ONLY a corrected read-only SELECT query with no markdown fences and no semicolon."
+                )
+                rmsg, rdt = self._call_llm([{"role": "user", "content": rep_prompt}], temperature=0.0, max_tokens=300)
+                repaired_sql = _strip_sql_fences(rmsg.get("content") or "")
+                if repaired_sql and _is_readonly_select(repaired_sql):
+                    query_payload["custom_sql"] = repaired_sql
+                    report_result = self.run_report_query(query_payload)
+                    sql_repaired = True
+                    steps.append({"phase": "repair", "label": f"Auto-repaired SQL after DB error", "latency_s": round(rdt, 2), "status": "ok"})
+                else:
+                    raise
+            else:
+                raise
+
+        steps.append(
             {
-                "table": tname,
-                "lang": lang,
-                "filters": final_filters,
-                "sort_by": sort_by,
-                "sort_dir": sort_dir,
-                "visible_columns": vis_cols,
-                "page": 1,
-                "page_size": int(payload.get("page_size") or 15),
-                "chart_config": merged_chart if merged_chart.get("enabled") else None,
-                "custom_sql": custom_sql,
+                "phase": "sql",
+                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)} matching rows)",
+                "latency_s": report_result.get("latency_s", 0),
+                "status": "ok",
             }
         )
+        if report_result.get("chart"):
+            ch = report_result["chart"]
+            steps.append(
+                {
+                    "phase": "chart",
+                    "label": f"Rendered {ch.get('type')} chart ({len(ch.get('labels') or [])} groups)",
+                    "status": "ok",
+                }
+            )
 
+        assumptions = [str(a).strip() for a in (plan.get("assumptions") or []) if str(a).strip()][:4]
+        if clar_ctx:
+            assumptions.insert(0, "Resolved from user clarification")
+        if sort_by and not any(sort_by.lower() in a.lower() for a in assumptions):
+            assumptions.append(f"Sorted by {sort_by} {sort_dir.upper()}")
+
+        applied_filter_labels = [f.get("label", "") for f in (report_result.get("filters") or []) if f.get("enabled", True)]
         report_result["view"] = view if (view == "chart" and report_result.get("chart")) else "report"
         report_result["chart_config"] = merged_chart if merged_chart.get("enabled") else (cur_chart_cfg if cur_chart_cfg.get("enabled") else None)
+        report_result["needs_clarification"] = False
+        report_result["clarification"] = None
         report_result["ai_answer"] = str(plan.get("answer") or "").strip()
         report_result["ai_action"] = action
         report_result["ai_latency_s"] = round(time.time() - t_start, 2)
         report_result["llm_latency_s"] = round(llm_dt, 2)
+        report_result["attribution"] = self._build_attribution(
+            status="repaired" if sql_repaired else "verified",
+            verified=True,
+            tables_used=self._tables_in_sql(report_result.get("sql") or "", valid_tables, tname),
+            row_count=report_result.get("total_rows"),
+            sql_executed=report_result.get("sql") or "",
+            chart_sql=report_result.get("chart_sql") or "",
+            sql_repaired=sql_repaired,
+            filters_applied=applied_filter_labels,
+            assumptions=assumptions,
+            steps=steps,
+        )
         return report_result
 
     # ------------------------------------------------------------------
@@ -2037,55 +2468,130 @@ Important rules:
             raise ValueError("Prompt is required.")
 
         t_start = time.time()
+        lang = (payload.get("lang") or ("fa" if _has_persian(prompt) else "en")).lower()
         dialect, schema_ddl, valid_tables = self._active_dialect_and_schema()
         is_oracle = self.oracle_conn is not None
 
         if mode == "chat":
-            msgs = [{"role": "system", "content": "You are a concise, helpful SQL and Oracle Database assistant running on local Qwen3.5-9B. Reply in the same language as the user (Persian or English)."}]
+            msgs = [{"role": "system", "content": f"You are a concise, helpful SQL and Oracle Database assistant running on local {self.model}. Reply in the same language as the user (Persian or English)."}]
             for h in history[-6:]:
                 if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
                     msgs.append({"role": h["role"], "content": str(h["content"])[:2000]})
             msgs.append({"role": "user", "content": prompt})
-            msg, _ = self._call_llm(msgs)
+            msg, llm_dt = self._call_llm(msgs)
             return {
                 "mode": "chat",
                 "model": self.model,
                 "answer": (msg.get("content") or "").strip(),
+                "needs_clarification": False,
+                "attribution": self._build_attribution(
+                    status="chat",
+                    verified=False,
+                    steps=[{"phase": "llm", "label": f"Direct chat response via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"}],
+                ),
                 "latency_s": round(time.time() - t_start, 2),
             }
 
         if mode == "rag":
             hits = self._retrieve_rag(prompt, top_k=3)
             context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
-            msg, _ = self._call_llm(
+            msg, llm_dt = self._call_llm(
                 [
                     {"role": "system", "content": "Answer strictly using the retrieved documentation below and cite the source filename."},
                     {"role": "user", "content": f"Documentation:\n{context}\n\nQuestion: {prompt}"},
                 ]
             )
+            citations = [
+                {"source": h.get("source", ""), "score": h.get("score", 0), "snippet": (h.get("text") or "")[:180]}
+                for h in hits
+            ]
             return {
                 "mode": "rag",
                 "model": self.model,
                 "answer": (msg.get("content") or "").strip(),
                 "sources": hits,
+                "needs_clarification": False,
+                "attribution": self._build_attribution(
+                    status="rag_cited" if hits else "chat",
+                    verified=bool(hits),
+                    steps=[
+                        {"phase": "rag", "label": f"Retrieved {len(hits)} document chunks", "status": "ok"},
+                        {"phase": "llm", "label": f"Synthesized grounded answer via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"},
+                    ],
+                    citations=citations,
+                ),
                 "latency_s": round(time.time() - t_start, 2),
             }
 
         if mode == "sql":
+            steps = []
+            amb = self._detect_chat_ambiguity(prompt, valid_tables, history, lang)
+            if amb:
+                steps.append({"phase": "ambiguity", "label": amb["reason"], "status": "warn"})
+                return {
+                    "mode": "sql",
+                    "model": self.model,
+                    "db_type": self._active_db_mode(),
+                    "answer": amb["question"],
+                    "needs_clarification": True,
+                    "clarification": amb,
+                    "sql": "",
+                    "rows": [],
+                    "chart": None,
+                    "attribution": self._build_attribution(
+                        status="clarification_needed",
+                        verified=False,
+                        tables_used=valid_tables[:5],
+                        steps=steps,
+                    ),
+                    "latency_s": round(time.time() - t_start, 2),
+                }
+
+            hist_ctx = ""
+            if history:
+                hist_lines = []
+                for h in history[-4:]:
+                    if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+                        hist_lines.append(f"{h['role'].upper()}: {str(h['content'])[:400]}")
+                if hist_lines:
+                    hist_ctx = "Recent conversation context:\n" + "\n".join(hist_lines) + "\n\n"
+
             sql_prompt = (
                 f"Generate a single read-only SELECT query in {dialect} using ONLY the tables and columns below. "
                 "Return ONLY raw SQL with no markdown fences, no trailing semicolon, and no explanation.\n\n"
                 f"{schema_ddl}\n\n"
-                f"Question: {prompt}"
+                f"{hist_ctx}Question: {prompt}"
             )
-            msg, _ = self._call_llm([{"role": "user", "content": sql_prompt}], temperature=0.0, max_tokens=256)
+            msg, llm_dt = self._call_llm([{"role": "user", "content": sql_prompt}], temperature=0.0, max_tokens=256)
             sql = _strip_sql_fences(msg.get("content") or "")
+            steps.append({"phase": "llm", "label": f"Generated {dialect.split()[0]} SQL", "latency_s": round(llm_dt, 2), "status": "ok"})
 
-            rows, sql_error = [], None
+            rows, sql_error, sql_repaired = [], None, False
+            t_sql = time.time()
             try:
                 rows = self._run_select(sql, max_rows=100)
+                steps.append({"phase": "sql", "label": f"Executed query ({len(rows)} rows)", "latency_s": round(time.time() - t_sql, 3), "status": "ok"})
             except Exception as e:
-                sql_error = str(e)
+                first_err = str(e)
+                steps.append({"phase": "sql", "label": f"Initial SQL failed: {first_err[:100]}", "status": "warn"})
+                # 1-shot automatic SQL self-repair
+                rep_prompt = (
+                    f"The {dialect} query failed with database error:\n{first_err}\n\n"
+                    f"Failed SQL:\n{sql}\n\nSchema:\n{schema_ddl}\n\n"
+                    f"Original question: {prompt}\n"
+                    "Return ONLY the corrected raw read-only SELECT query with no markdown fences and no trailing semicolon."
+                )
+                rmsg, rdt = self._call_llm([{"role": "user", "content": rep_prompt}], temperature=0.0, max_tokens=256)
+                repaired_sql = _strip_sql_fences(rmsg.get("content") or "")
+                try:
+                    t_rep = time.time()
+                    rows = self._run_select(repaired_sql, max_rows=100)
+                    sql = repaired_sql
+                    sql_repaired = True
+                    steps.append({"phase": "repair", "label": f"Auto-repaired SQL succeeded ({len(rows)} rows)", "latency_s": round(rdt + (time.time() - t_rep), 2), "status": "ok"})
+                except Exception as e2:
+                    sql_error = str(e2)
+                    steps.append({"phase": "repair", "label": f"Repair failed: {sql_error[:100]}", "status": "error"})
 
             if sql_error:
                 answer = f"SQL error: {sql_error}"
@@ -2095,19 +2601,32 @@ Important rules:
                     f"Question: {prompt}\nSQL: {sql}\nRows (JSON): {json.dumps(rows[:30], ensure_ascii=False)}\n"
                     "Write a concise 1-2 sentence answer strictly grounded in these rows, in the same language as the Question."
                 )
-                nmsg, _ = self._call_llm([{"role": "user", "content": nar_prompt}], max_tokens=200)
+                nmsg, ndt = self._call_llm([{"role": "user", "content": nar_prompt}], max_tokens=200)
                 answer = (nmsg.get("content") or "").strip()
                 chart = _infer_chart(rows, prompt)
+                steps.append({"phase": "llm", "label": "Grounded summary synthesized from DB rows", "latency_s": round(ndt, 2), "status": "ok"})
 
             return {
                 "mode": "sql",
                 "model": self.model,
                 "db_type": self._active_db_mode(),
                 "answer": answer,
+                "needs_clarification": False,
                 "sql": sql,
                 "sql_error": sql_error,
+                "sql_repaired": sql_repaired,
                 "rows": rows,
                 "chart": chart,
+                "attribution": self._build_attribution(
+                    status="error" if sql_error else ("repaired" if sql_repaired else "verified"),
+                    verified=sql_error is None,
+                    tables_used=self._tables_in_sql(sql, valid_tables),
+                    row_count=len(rows) if sql_error is None else None,
+                    sql_executed=sql,
+                    sql_repaired=sql_repaired,
+                    assumptions=["Auto-repaired SQL from database feedback"] if sql_repaired else [],
+                    steps=steps,
+                ),
                 "latency_s": round(time.time() - t_start, 2),
             }
 
@@ -2117,7 +2636,7 @@ Important rules:
                     "type": "function",
                     "function": {
                         "name": "distinct_values_check",
-                        "description": "List distinct values of a column in a database table.",
+                        "description": "List distinct values of a column in a database table before filtering on categories or status.",
                         "parameters": {
                             "type": "object",
                             "properties": {"table_name": {"type": "string"}, "column_name": {"type": "string"}},
@@ -2164,38 +2683,108 @@ Important rules:
                         },
                     },
                 },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "ask_clarification",
+                        "description": "Ask the user a concise clarifying question ONLY when the request is genuinely ambiguous (e.g., multiple matching tables/columns/statuses or missing metric) and provide 2-4 concrete clickable options.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "question": {"type": "string", "description": "Short clarifying question in the user's language"},
+                                "reason": {"type": "string", "description": "Brief reason why clarification is needed"},
+                                "options": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "label": {"type": "string"},
+                                            "prompt": {"type": "string"},
+                                        },
+                                        "required": ["label", "prompt"],
+                                    },
+                                },
+                            },
+                            "required": ["question", "options"],
+                        },
+                    },
+                },
             ]
+
+            amb = self._detect_chat_ambiguity(prompt, valid_tables, history, lang)
+            if amb:
+                return {
+                    "mode": "agent",
+                    "model": self.model,
+                    "db_type": self._active_db_mode(),
+                    "answer": amb["question"],
+                    "needs_clarification": True,
+                    "clarification": amb,
+                    "sql": None,
+                    "rows": [],
+                    "chart": None,
+                    "tool_trace": [],
+                    "attribution": self._build_attribution(
+                        status="clarification_needed",
+                        verified=False,
+                        tables_used=valid_tables[:5],
+                        steps=[{"phase": "ambiguity", "label": amb["reason"], "status": "warn"}],
+                    ),
+                    "latency_s": round(time.time() - t_start, 2),
+                }
 
             messages = [
                 {
                     "role": "system",
                     "content": (
-                        f"You are a database analyst agent using {dialect}. Use the provided tools to inspect tables, "
-                        "run SELECT queries, and optionally configure charts, then answer concisely in the user's language.\n"
+                        f"You are a reliable database analyst agent using {dialect}. "
+                        "Rules:\n"
+                        "1. Use distinct_values_check or range_values_check before filtering on uncertain category/status spellings.\n"
+                        "2. If the user's question is genuinely ambiguous (unclear which table, metric, status value, or grouping they want), call ask_clarification with 2-4 concrete options grounded in real schema/values. Do NOT ask if the intent is clear.\n"
+                        "3. Always verify facts via execute_sql. If execute_sql returns an error, inspect the error and call execute_sql again with corrected SQL.\n"
+                        "4. Ground every number strictly in returned tool rows, and reply concisely in the user's language.\n\n"
                         f"Schema:\n{schema_ddl}"
                     ),
-                },
-                {"role": "user", "content": prompt},
+                }
             ]
+            for h in history[-6:]:
+                if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+                    messages.append({"role": h["role"], "content": str(h["content"])[:1500]})
+            messages.append({"role": "user", "content": prompt})
 
             tool_trace = []
+            steps = []
             last_sql, last_rows = None, []
+            sql_errors_seen, sql_repaired = 0, False
             chart_override_type, chart_override_title = None, None
             valid_map = {t.lower(): t for t in valid_tables}
 
-            for step in range(1, 6):
-                msg, dt = self._call_llm(messages, tools=tools, temperature=0.0, max_tokens=384)
+            for step in range(1, 7):
+                msg, dt = self._call_llm(messages, tools=tools, temperature=0.0, max_tokens=420)
                 tcalls = msg.get("tool_calls") or []
                 if not tcalls:
+                    verified = last_sql is not None
                     return {
                         "mode": "agent",
                         "model": self.model,
                         "db_type": self._active_db_mode(),
                         "answer": (msg.get("content") or "").strip(),
+                        "needs_clarification": False,
                         "sql": last_sql,
+                        "sql_repaired": sql_repaired,
                         "rows": last_rows,
                         "chart": _infer_chart(last_rows, prompt, chart_override_type, chart_override_title) if last_rows else None,
                         "tool_trace": tool_trace,
+                        "attribution": self._build_attribution(
+                            status="repaired" if sql_repaired else ("verified" if verified else "chat"),
+                            verified=verified,
+                            tables_used=self._tables_in_sql(last_sql or "", valid_tables),
+                            row_count=len(last_rows) if verified else None,
+                            sql_executed=last_sql or "",
+                            sql_repaired=sql_repaired,
+                            assumptions=["Agent self-corrected SQL after initial DB error"] if sql_repaired else [],
+                            steps=steps + [{"phase": "llm", "label": "Final verified response", "latency_s": round(dt, 2), "status": "ok"}],
+                        ),
                         "latency_s": round(time.time() - t_start, 2),
                     }
 
@@ -2203,7 +2792,47 @@ Important rules:
                 for tc in tcalls:
                     fn = tc["function"]["name"]
                     raw_args = tc["function"].get("arguments", "{}")
-                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    try:
+                        args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                    except Exception:
+                        args = {}
+
+                    if fn == "ask_clarification":
+                        q_txt = str(args.get("question") or "").strip()
+                        raw_opts = args.get("options") if isinstance(args.get("options"), list) else []
+                        opts = [
+                            {"label": str(o.get("label", "")).strip(), "prompt": str(o.get("prompt") or o.get("label", "")).strip()}
+                            for o in raw_opts[:4]
+                            if isinstance(o, dict) and o.get("label")
+                        ]
+                        clar_obj = {
+                            "original_prompt": prompt,
+                            "question": q_txt or ("لطفاً درخواست خود را دقیق‌تر مشخص کنید." if lang == "fa" else "Could you clarify your request?"),
+                            "reason": str(args.get("reason") or "").strip(),
+                            "options": opts,
+                        }
+                        tool_trace.append({"step": step, "tool": fn, "args": args, "result": clar_obj, "latency_s": round(dt, 2)})
+                        steps.append({"phase": "ambiguity", "label": clar_obj["reason"] or "Agent requested clarification", "latency_s": round(dt, 2), "status": "warn"})
+                        return {
+                            "mode": "agent",
+                            "model": self.model,
+                            "db_type": self._active_db_mode(),
+                            "answer": clar_obj["question"],
+                            "needs_clarification": True,
+                            "clarification": clar_obj,
+                            "sql": last_sql,
+                            "rows": last_rows,
+                            "chart": None,
+                            "tool_trace": tool_trace,
+                            "attribution": self._build_attribution(
+                                status="clarification_needed",
+                                verified=False,
+                                tables_used=self._tables_in_sql(last_sql or "", valid_tables),
+                                steps=steps,
+                            ),
+                            "latency_s": round(time.time() - t_start, 2),
+                        }
+
                     try:
                         if fn in ("distinct_values_check", "range_values_check"):
                             raw_tbl = str(args["table_name"]).strip().strip('"')
@@ -2211,29 +2840,42 @@ Important rules:
                             col = re.sub(r"[^A-Za-z0-9_$#]", "", str(args["column_name"]))
                             if not tbl:
                                 result_obj = {"error": f"Unknown table {raw_tbl}"}
+                                steps.append({"phase": "tool", "label": f"{fn}({raw_tbl}.{col}) failed: unknown table", "status": "warn"})
                             else:
                                 table_ref = self._quote_table(tbl)
                                 if fn == "distinct_values_check":
                                     lim = "FETCH FIRST 50 ROWS ONLY" if is_oracle else "LIMIT 50"
                                     rows = self._run_select(f'SELECT DISTINCT "{col}" AS VAL FROM {table_ref} ORDER BY 1 {lim}')
-                                    result_obj = {"table": tbl, "column": col, "distinct_values": [r["VAL"] for r in rows]}
+                                    vals = [r["VAL"] for r in rows]
+                                    result_obj = {"table": tbl, "column": col, "distinct_values": vals}
+                                    steps.append({"phase": "tool", "label": f"Checked distinct values of {tbl}.{col} ({len(vals)} values)", "latency_s": round(dt, 2), "status": "ok"})
                                 else:
                                     rows = self._run_select(f'SELECT MIN("{col}") AS MIN_VAL, MAX("{col}") AS MAX_VAL FROM {table_ref}')
                                     r0 = rows[0] if rows else {}
                                     result_obj = {"table": tbl, "column": col, "min": r0.get("MIN_VAL"), "max": r0.get("MAX_VAL")}
+                                    steps.append({"phase": "tool", "label": f"Checked range of {tbl}.{col} ({r0.get('MIN_VAL')}..{r0.get('MAX_VAL')})", "latency_s": round(dt, 2), "status": "ok"})
                         elif fn == "execute_sql":
-                            rows = self._run_select(str(args["query"]), max_rows=100)
-                            last_sql = _strip_sql_fences(str(args["query"]))
+                            q_str = str(args.get("query") or "")
+                            rows = self._run_select(q_str, max_rows=100)
+                            last_sql = _strip_sql_fences(q_str)
                             last_rows = rows
-                            result_obj = {"rows": rows}
+                            if sql_errors_seen > 0:
+                                sql_repaired = True
+                            result_obj = {"rows": rows, "row_count": len(rows)}
+                            steps.append({"phase": "repair" if sql_repaired else "sql", "label": f"Executed SQL ({len(rows)} rows)", "latency_s": round(dt, 2), "status": "ok"})
                         elif fn == "generate_chart":
                             chart_override_type = _normalize_chart_type(str(args.get("chart_type", "bar")))
                             chart_override_title = args.get("title") or chart_override_title
                             result_obj = {"status": "chart_configured", "chart_type": chart_override_type}
+                            steps.append({"phase": "chart", "label": f"Configured {chart_override_type} chart", "status": "ok"})
                         else:
                             result_obj = {"error": f"Unknown tool {fn}"}
+                            steps.append({"phase": "tool", "label": f"Unknown tool {fn}", "status": "warn"})
                     except Exception as e:
+                        if fn == "execute_sql":
+                            sql_errors_seen += 1
                         result_obj = {"error": str(e)}
+                        steps.append({"phase": "tool", "label": f"{fn} error: {str(e)[:100]}", "status": "warn"})
 
                     tool_trace.append({"step": step, "tool": fn, "args": args, "result": result_obj, "latency_s": round(dt, 2)})
                     messages.append(
@@ -2250,10 +2892,21 @@ Important rules:
                 "model": self.model,
                 "db_type": self._active_db_mode(),
                 "answer": "Agent reached maximum tool steps.",
+                "needs_clarification": False,
                 "sql": last_sql,
+                "sql_repaired": sql_repaired,
                 "rows": last_rows,
                 "chart": _infer_chart(last_rows, prompt, chart_override_type, chart_override_title) if last_rows else None,
                 "tool_trace": tool_trace,
+                "attribution": self._build_attribution(
+                    status="verified" if last_sql else "error",
+                    verified=bool(last_sql),
+                    tables_used=self._tables_in_sql(last_sql or "", valid_tables),
+                    row_count=len(last_rows) if last_sql else None,
+                    sql_executed=last_sql or "",
+                    sql_repaired=sql_repaired,
+                    steps=steps,
+                ),
                 "latency_s": round(time.time() - t_start, 2),
             }
 

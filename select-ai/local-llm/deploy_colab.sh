@@ -3,15 +3,17 @@
 # Defaults to Qwen4-35B-A3B (~57B total params w/ 20.5B Engram lazy-mmap offload) via llama-server.
 #
 # Usage:
-#   ./deploy_colab.sh [--gpu T4|L4] [--backend llamacpp|ollama|vllm] [--quant UD-IQ2_XS|UD-IQ4_XS]
-#                     [--model MODEL] [--session NAME] [--auth oauth2|adc] [--thinking off|on]
+#   ./deploy_colab.sh [--gpu T4|L4] [--backend llamacpp|ollama|vllm] [--quant UD-IQ2_XXS|UD-IQ2_XS|UD-IQ2_S|UD-IQ4_XS]
+#                     [--model-path /path/on/colab/model.gguf] [--model-dir /dir] [--model-url https://.../file.gguf]
+#                     [--hf-repo ORG/REPO] [--model ALIAS] [--session NAME] [--auth oauth2|adc] [--thinking off|on]
 #                     [--tls auto|pinggy|cloudflared|localhostrun] [--no-auth]
 #
 # Examples:
 #   ./deploy_colab.sh --gpu T4 --no-auth                                   # T4 + Qwen4-35B-A3B (UD-IQ2_XS, ~12.3 GB VRAM)
+#   ./deploy_colab.sh --gpu T4 --quant UD-IQ2_XXS --no-auth                # T4 + Qwen4-35B-A3B (UD-IQ2_XXS, ~11.1 GB VRAM)
+#   ./deploy_colab.sh --gpu T4 --model-path /content/drive/MyDrive/models/my-qwen4.gguf --no-auth
 #   ./deploy_colab.sh --gpu L4 --no-auth                                   # L4 + Qwen4-35B-A3B (UD-IQ4_XS, ~20.5 GB VRAM)
 #   ./deploy_colab.sh --gpu L4 --backend ollama --model hf.co/Apexintelligence-AI/Apex-35B-V1.0-GGUF:IQ4_XS --no-auth
-#   ./deploy_colab.sh --gpu T4 --backend ollama --model qwen3.5:9b         # Legacy Qwen3.5-9B on T4
 
 set -euo pipefail
 
@@ -22,6 +24,10 @@ GPU="T4"
 BACKEND="llamacpp"
 QWEN4_QUANT=""
 MODEL=""
+MODEL_PATH=""
+MODEL_DIR=""
+MODEL_URL=""
+HF_REPO=""
 SESSION="qwen4-local-llm"
 AUTH_MODE="oauth2"
 THINKING_MODE="off"
@@ -35,6 +41,10 @@ while [[ $# -gt 0 ]]; do
     --backend)    BACKEND="$2"; shift 2 ;;
     --quant)      QWEN4_QUANT="$2"; shift 2 ;;
     --model)      MODEL="$2"; shift 2 ;;
+    --model-path) MODEL_PATH="$2"; shift 2 ;;
+    --model-dir)  MODEL_DIR="$2"; shift 2 ;;
+    --model-url)  MODEL_URL="$2"; shift 2 ;;
+    --hf-repo)    HF_REPO="$2"; shift 2 ;;
     --session|-s) SESSION="$2"; shift 2 ;;
     --auth)       AUTH_MODE="$2"; shift 2 ;;
     --thinking)   THINKING_MODE="$2"; shift 2 ;;
@@ -42,7 +52,7 @@ while [[ $# -gt 0 ]]; do
     --api-key)    API_KEY="$2"; shift 2 ;;
     --no-auth)    NO_AUTH="1"; shift ;;
     -h|--help)
-      sed -n '2,15p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
     *)
@@ -108,6 +118,14 @@ if ${QWEN4_QUANT@Q}:
     env["QWEN4_QUANT"] = ${QWEN4_QUANT@Q}
 if ${MODEL@Q}:
     env["MODEL"] = ${MODEL@Q}
+if ${MODEL_PATH@Q}:
+    env["MODEL_PATH"] = ${MODEL_PATH@Q}
+if ${MODEL_DIR@Q}:
+    env["MODEL_DIR"] = ${MODEL_DIR@Q}
+if ${MODEL_URL@Q}:
+    env["MODEL_URL"] = ${MODEL_URL@Q}
+if ${HF_REPO@Q}:
+    env["HF_REPO"] = ${HF_REPO@Q}
 subprocess.run(["chmod", "+x", "/content/local-llm/server_setup.sh"], check=True)
 proc = subprocess.Popen(
     ["bash", "/content/local-llm/server_setup.sh"],

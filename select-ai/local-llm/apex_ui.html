@@ -4,20 +4,25 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>AI Interactive Report &amp; Local SQL System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --header-bg: #2B2D30;
-    --header-border: #3F4247;
+    --header-bg: #181D24;
+    --header-bg-top: #212832;
+    --header-border: rgba(255,255,255,0.09);
     --header-text: #F8FAFC;
     --accent: #1D6FA5;
     --accent-hover: #155A8A;
+    --accent-2: #2563EB;
     --accent-soft: #EFF6FF;
-    --bg: #F5F6F8;
+    --bg: #F3F5F8;
     --card: #FFFFFF;
     --surface: #F8FAFC;
-    --border: #E2E6EC;
-    --border-strong: #CBD3DE;
-    --text: #1E293B;
+    --border: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --text: #0F172A;
     --soft: #475569;
     --muted: #64748B;
     --green-bg: #ECFDF5;
@@ -29,7 +34,10 @@
     --amber-bg: #FFFBEB;
     --amber-fg: #B45309;
     --amber-bd: #FDE68A;
-    --font: "Vazirmatn", "IRANSans", "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+    --violet-bg: #F5F3FF;
+    --violet-fg: #6D28D9;
+    --violet-bd: #DDD6FE;
+    --font: "Vazirmatn", "Inter", "Segoe UI", Tahoma, -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
@@ -42,77 +50,100 @@
 
   .app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-  /* Top Dark Header (APEX-style clean charcoal bar) */
+  /* Top Dark Header (Modern APEX-inspired bar) */
   .header {
-    min-height: 52px; flex: 0 0 auto; background: var(--header-bg); color: var(--header-text);
+    min-height: 54px; flex: 0 0 auto;
+    background: linear-gradient(180deg, var(--header-bg-top) 0%, var(--header-bg) 100%);
+    color: var(--header-text);
     border-bottom: 1px solid var(--header-border);
+    box-shadow: 0 2px 10px rgba(15,23,42,0.16);
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-    padding: 8px 16px; gap: 8px 12px;
+    padding: 8px 18px; gap: 8px 14px; z-index: 20;
   }
   .header-start, .header-end {
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; max-width: 100%;
+  }
+  .brand-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 7px; flex: 0 0 28px;
+    background: linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%);
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(37,99,235,0.35); color: #fff;
   }
   .brand-title {
     font-size: 14.5px; font-weight: 700; white-space: nowrap; letter-spacing: -0.01em;
     overflow: hidden; text-overflow: ellipsis; max-width: 100%;
   }
   .hdr-select {
-    background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2);
-    border-radius: 6px; padding: 0 10px; height: 32px; line-height: 1.2;
+    background: rgba(255,255,255,0.09); color: #fff; border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 7px; padding: 0 10px; height: 32px; line-height: 1.2;
     font-size: 12.5px; font-weight: 600; outline: none; cursor: pointer;
-    min-width: 130px; max-width: 210px; white-space: nowrap; flex-shrink: 0;
+    min-width: 136px; max-width: 220px; white-space: nowrap; flex-shrink: 0;
+    transition: border-color .15s, background .15s;
   }
+  .hdr-select:hover, .hdr-select:focus { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.34); }
   .hdr-select option { color: #0F172A; background: #fff; }
   .hdr-pill {
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; height: 28px;
     border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    background: rgba(255,255,255,0.1); color: #E2E8F0;
-    border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.08); color: #E2E8F0;
+    border: 1px solid rgba(255,255,255,0.14);
     white-space: nowrap; max-width: 240px; min-width: 0; overflow: hidden;
+    transition: background .15s, border-color .15s;
   }
+  .hdr-pill.clickable { cursor: pointer; }
+  .hdr-pill.clickable:hover { background: rgba(255,255,255,0.16); border-color: rgba(255,255,255,0.28); }
   .hdr-pill > span:not(.dot) {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
   }
   #model-txt { direction: ltr; unicode-bidi: isolate; }
   .hdr-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: #38BDF8; flex: 0 0 7px; }
-  .hdr-pill.oracle .dot { background: #22C55E; }
+  .hdr-pill.live .dot { background: #22C55E; box-shadow: 0 0 0 2px rgba(34,197,94,0.25); }
+  .hdr-pill.oracle .dot { background: #22C55E; box-shadow: 0 0 0 2px rgba(34,197,94,0.28); }
   .hdr-btn {
-    height: 32px; padding: 0 11px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2);
+    height: 32px; padding: 0 11px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.18);
     background: rgba(255,255,255,0.08); color: #F8FAFC; font-size: 12px; font-weight: 600;
-    cursor: pointer; white-space: nowrap; flex-shrink: 0;
-    display: inline-flex; align-items: center; justify-content: center; transition: background .15s;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0; gap: 5px;
+    display: inline-flex; align-items: center; justify-content: center; transition: all .15s;
   }
-  .hdr-btn:hover { background: rgba(255,255,255,0.18); }
-  .hdr-btn.accent { background: var(--accent); border-color: var(--accent); }
-  .hdr-btn.accent:hover { background: var(--accent-hover); }
+  .hdr-btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.3); }
+  .hdr-btn.accent {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    border-color: transparent; box-shadow: 0 1px 4px rgba(29,111,165,0.35);
+  }
+  .hdr-btn.accent:hover { filter: brightness(1.08); }
 
   @media (max-width: 1100px) {
     .header { padding: 8px 12px; gap: 8px 10px; }
-    .hdr-pill { max-width: 200px; }
+    .hdr-pill { max-width: 195px; }
     .main-wrap { padding: 10px 12px 16px; }
   }
   @media (max-width: 640px) {
     .ir-search-wrap { flex: 1 1 100%; min-width: 0; }
-    .hdr-pill { max-width: 165px; }
+    .hdr-pill { max-width: 160px; }
     .dropdown-menu { max-width: calc(100vw - 24px); }
+    .field-grid, .col-check-list { grid-template-columns: 1fr; }
   }
 
   /* Workspace */
-  .main-wrap { flex: 1; overflow-y: auto; padding: 14px 18px 20px; }
+  .main-wrap { flex: 1; overflow-y: auto; padding: 16px 18px 24px; }
   .report-card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-    box-shadow: 0 1px 3px rgba(15,23,42,0.04); overflow: visible;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 4px 16px rgba(15,23,42,0.05); overflow: visible;
+    max-width: 1600px; margin: 0 auto;
   }
 
-  /* Interactive Report Toolbar (Search with AI + Row Search + Column Pills + Saved Reports + Actions) */
+  /* Interactive Report Toolbar */
   .ir-toolbar {
-    display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px;
+    display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px;
     border-bottom: 1px solid var(--border); background: #FAFBFD; flex-wrap: wrap;
-    border-radius: 8px 8px 0 0;
+    border-radius: 12px 12px 0 0;
   }
   .ir-search-wrap {
-    flex: 1 1 420px; min-width: 260px; background: var(--card);
-    border: 1.5px solid var(--border-strong); border-radius: 6px; transition: border-color .15s, box-shadow .15s;
+    flex: 1 1 440px; min-width: 260px; background: var(--card);
+    border: 1.5px solid var(--border-strong); border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(15,23,42,0.03);
+    transition: border-color .15s, box-shadow .15s;
   }
   .ir-search-wrap:focus-within, .ir-search-wrap.expanded {
     border-color: var(--accent); box-shadow: 0 0 0 3px rgba(29,111,165,0.13);
@@ -120,6 +151,15 @@
   .ir-search-row {
     display: flex; align-items: center; gap: 6px; padding: 5px 8px;
   }
+  .ir-run-btn {
+    border: none; background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    color: #fff; cursor: pointer; height: 30px; padding: 0 12px; border-radius: 7px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    font-size: 12px; font-weight: 600; flex-shrink: 0; white-space: nowrap;
+    transition: filter .15s, opacity .15s;
+  }
+  .ir-run-btn:hover:not(:disabled) { filter: brightness(1.08); }
+  .ir-run-btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .ir-search-btn {
     border: none; background: transparent; color: var(--accent); cursor: pointer;
     width: 28px; height: 28px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center;
@@ -145,15 +185,16 @@
   }
   .ir-pill {
     border: 1px solid var(--border); background: #F1F5F9; color: var(--soft);
-    border-radius: 4px; padding: 3px 9px; font-size: 11.5px; font-weight: 600;
-    cursor: pointer; transition: all .12s; white-space: nowrap;
+    border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: all .14s; white-space: nowrap;
   }
-  .ir-pill:hover { background: #E2E8F0; color: var(--text); }
+  .ir-pill:hover { background: #E2E8F0; color: var(--text); border-color: var(--border-strong); }
   .ir-pill.active {
     background: var(--accent); border-color: var(--accent); color: #fff;
   }
   .ir-pill.ai-pill.active {
-    background: #1D6FA5; border-color: #1D6FA5; color: #fff;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    border-color: transparent; color: #fff; box-shadow: 0 1px 4px rgba(37,99,235,0.28);
   }
 
   .ir-controls {
@@ -193,21 +234,31 @@
   .dropdown-sep { height: 1px; background: var(--border); margin: 4px 0; }
   .dropdown-hdr { font-size: 11px; font-weight: 700; color: var(--muted); padding: 5px 10px 3px; text-transform: uppercase; }
 
-  /* Sub-bar: Report / Chart Tabs + Active Filter Chips */
+  /* Sub-bar: Segmented Report/Chart Tabs + Row Count + Active Filter Chips */
   .ir-subbar {
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
-    gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--card);
-    min-height: 44px;
+    gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--border); background: var(--card);
+    min-height: 46px;
   }
-  .view-tabs { display: flex; align-items: center; gap: 4px; }
+  .view-tabs {
+    display: inline-flex; align-items: center; gap: 3px;
+    background: #F1F5F9; padding: 3px; border-radius: 8px; border: 1px solid var(--border);
+  }
   .view-tab {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px;
     border: 1px solid transparent; border-radius: 6px; background: transparent;
-    color: var(--soft); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    color: var(--soft); font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all .14s;
   }
-  .view-tab:hover { background: #F1F5F9; color: var(--text); }
+  .view-tab:hover { color: var(--text); }
   .view-tab.active {
-    background: var(--accent-soft); color: var(--accent); border-color: #BFDBFE;
+    background: #fff; color: var(--accent); border-color: #E2E8F0;
+    box-shadow: 0 1px 3px rgba(15,23,42,0.08);
+  }
+  .row-count-pill {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: #F8FAFC; color: var(--soft); border: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
   }
   .tab-close {
     border: none; background: transparent; color: inherit; cursor: pointer;
@@ -231,26 +282,87 @@
   .filter-chip .chip-x:hover { color: var(--rose-fg); }
   .filter-chip.sql-chip { background: #EEF2FF; border-color: #C7D2FE; color: #3730A3; }
 
-  /* AI Feedback Strip */
+  /* AI Feedback Strip, Clarification Card, & Verifiable Output Attribution */
   .ai-banner {
-    display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-    padding: 8px 14px; background: #F0F9FF; border-bottom: 1px solid #BAE6FD; font-size: 12.5px; color: #0C4A6E;
+    display: none; flex-direction: column; gap: 8px;
+    padding: 11px 16px; background: #F0F9FF; border-bottom: 1px solid #BAE6FD; font-size: 13px; color: #0C4A6E;
   }
   .ai-banner.show { display: flex; }
   .ai-banner.error { background: var(--rose-bg); border-color: var(--rose-bd); color: var(--rose-fg); }
+  .ai-banner.clarify { background: var(--amber-bg); border-color: var(--amber-bd); color: #78350F; }
+  .ai-banner-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .ai-banner-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 220px; }
+  .ai-banner-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+  .clarify-reason { font-size: 12px; color: var(--soft); opacity: 0.9; }
+  .clarify-options { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+  .clarify-opt-btn {
+    border: 1px solid #D97706; background: #fff; color: #92400E;
+    border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: all .14s; box-shadow: 0 1px 2px rgba(15,23,42,0.05);
+  }
+  .clarify-opt-btn:hover { background: #FEF3C7; border-color: #B45309; transform: translateY(-1px); }
+
+  /* Deterministic Attribution & Provenance Bar */
+  .attr-bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding-top: 6px; border-top: 1px dashed rgba(15,23,42,0.12); font-size: 11.5px;
+  }
+  .attr-badge {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+    border-radius: 999px; font-weight: 700; font-size: 11px; white-space: nowrap;
+  }
+  .attr-badge.verified { background: var(--green-bg); color: var(--green-fg); border: 1px solid var(--green-bd); }
+  .attr-badge.repaired { background: #E0F2FE; color: #0369A1; border: 1px solid #7DD3FC; }
+  .attr-badge.clarification_needed { background: var(--amber-bg); color: var(--amber-fg); border: 1px solid var(--amber-bd); }
+  .attr-badge.rag_cited { background: var(--violet-bg); color: var(--violet-fg); border: 1px solid var(--violet-bd); }
+  .attr-badge.error { background: var(--rose-bg); color: var(--rose-fg); border: 1px solid var(--rose-bd); }
+  .attr-badge.chat { background: #F1F5F9; color: var(--soft); border: 1px solid var(--border-strong); }
+  .attr-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+    border-radius: 6px; background: rgba(255,255,255,0.75); border: 1px solid rgba(15,23,42,0.1);
+    color: var(--soft); font-weight: 600; font-size: 11px; white-space: nowrap;
+    max-width: 240px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .attr-assumptions { font-size: 11.5px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .trace-drawer {
+    display: none; padding: 10px 16px; background: #F8FAFC; border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--text);
+  }
+  .trace-drawer.open { display: block; }
+  .trace-step {
+    display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid #EEF2F6;
+  }
+  .trace-step:last-child { border-bottom: none; }
+  .trace-phase {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase; padding: 1px 6px;
+    border-radius: 4px; background: #E2E8F0; color: #334155; min-width: 58px; text-align: center;
+  }
+  .trace-phase.sql, .trace-phase.repair { background: #DBEAFE; color: #1D4ED8; }
+  .trace-phase.ambiguity { background: #FEF3C7; color: #B45309; }
+  .trace-phase.tool, .trace-phase.rag { background: #EDE9FE; color: #6D28D9; }
+  .trace-phase.chart { background: #DCFCE7; color: #15803D; }
+
   .sql-drawer {
-    display: none; padding: 10px 14px; background: #0F172A; color: #E2E8F0;
+    display: none; position: relative; padding: 11px 16px; background: #0F172A; color: #E2E8F0;
     font-family: var(--mono); font-size: 12px; border-bottom: 1px solid var(--border);
     white-space: pre-wrap; overflow-x: auto; direction: ltr; text-align: left;
   }
   .sql-drawer.open { display: block; }
+  .sql-copy-btn {
+    position: absolute; top: 8px; right: 12px; background: rgba(255,255,255,0.12);
+    color: #E2E8F0; border: 1px solid rgba(255,255,255,0.2); border-radius: 5px;
+    padding: 3px 8px; font-size: 11px; font-family: var(--font); cursor: pointer;
+  }
+  .sql-copy-btn:hover { background: rgba(255,255,255,0.22); }
 
   /* Data Table (Interactive Report Grid) */
-  .grid-wrap { overflow-x: auto; }
-  table.ir-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .grid-wrap { overflow-x: auto; max-height: 62vh; overflow-y: auto; }
+  table.ir-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
   table.ir-table th {
-    background: #FAFBFD; color: var(--accent); font-weight: 700; padding: 10px 14px;
-    border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer;
+    position: sticky; top: 0; z-index: 2;
+    background: #F8FAFC; color: var(--accent); font-weight: 700; padding: 10px 14px;
+    border-bottom: 1.5px solid var(--border); white-space: nowrap; cursor: pointer;
     user-select: none; text-align: center;
   }
   table.ir-table th:hover { background: #F1F5F9; }
@@ -260,8 +372,10 @@
   }
   table.ir-table tbody tr:hover { background: #F8FAFC; }
   .status-badge {
-    display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 700;
   }
+  .status-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   .status-ok { background: var(--green-bg); color: var(--green-fg); border: 1px solid var(--green-bd); }
   .status-off { background: var(--rose-bg); color: var(--rose-fg); border: 1px solid var(--rose-bd); }
   .status-warn { background: var(--amber-bg); color: var(--amber-fg); border: 1px solid var(--amber-bd); }
@@ -384,12 +498,20 @@
   <!-- Top Header -->
   <header class="header">
     <div class="header-start">
-      <div class="brand-title" id="brand-title">اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی</div>
+      <div class="brand-wrap">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>
+          </svg>
+        </span>
+        <div class="brand-title" id="brand-title">اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی</div>
+      </div>
       <select class="hdr-select" id="table-select" aria-label="Table"></select>
     </div>
     <div class="header-end">
-      <span class="hdr-pill" id="model-pill"><span class="dot"></span><span id="model-txt">qwen3.5:9b</span></span>
-      <span class="hdr-pill" id="db-pill"><span class="dot"></span><span id="db-txt">Core ERP</span></span>
+      <span class="hdr-pill live" id="model-pill"><span class="dot"></span><span id="model-txt">Qwen4-35B-A3B</span></span>
+      <span class="hdr-pill clickable" id="db-pill" onclick="renderBuiltinDbCards();openModal('db-modal');"><span class="dot"></span><span id="db-txt">Core ERP</span></span>
       <button class="hdr-btn accent" id="open-db-btn">اتصال دیتابیس</button>
       <button class="hdr-btn" id="open-chat-btn">دستیار AI</button>
       <button class="hdr-btn" id="lang-btn" title="Switch Persian RTL / English LTR">EN</button>
@@ -409,8 +531,9 @@
               </svg>
             </button>
             <input type="text" class="ir-search-input" id="search-input" autocomplete="off"
-              placeholder="با هوش مصنوعی جستجو کنید... مثلاً: آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" />
+              placeholder="با هوش مصنوعی جستجو کنید... مثلاً: صفحات دارای نام فارسی را نمودار دایره‌ای کن" />
             <button type="button" class="ir-clear-btn" id="search-clear-btn" title="Clear">&times;</button>
+            <button type="submit" class="ir-run-btn" id="search-run-btn">اجرا</button>
           </form>
           <!-- Search Mode + Column Pills (matching Screenshot 1) -->
           <div class="ir-pills" id="search-pills"></div>
@@ -443,20 +566,31 @@
         </div>
       </div>
 
-      <!-- Report / Chart Tabs + Active Filter Chips -->
+      <!-- Report / Chart Tabs + Row Count + Active Filter Chips -->
       <div class="ir-subbar">
-        <div class="view-tabs" id="view-tabs"></div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="view-tabs" id="view-tabs"></div>
+          <span class="row-count-pill" id="row-count-pill" style="display:none;"></span>
+        </div>
         <div class="chips-bar" id="chips-bar"></div>
       </div>
 
-      <!-- AI Result Banner & Optional SQL Drawer -->
+      <!-- AI Result / Clarification Banner + Provenance Bar + Trace & SQL Drawers -->
       <div class="ai-banner" id="ai-banner">
-        <span id="ai-banner-text"></span>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button type="button" class="btn sm" id="toggle-sql-btn">SQL</button>
-          <button type="button" class="ir-clear-btn" id="close-banner-btn">&times;</button>
+        <div class="ai-banner-top">
+          <div class="ai-banner-main">
+            <div id="ai-banner-text"></div>
+            <div id="ai-clarify-wrap"></div>
+          </div>
+          <div class="ai-banner-actions">
+            <button type="button" class="btn sm" id="toggle-trace-btn" style="display:none;">Trace</button>
+            <button type="button" class="btn sm" id="toggle-sql-btn">SQL</button>
+            <button type="button" class="ir-clear-btn" id="close-banner-btn">&times;</button>
+          </div>
         </div>
+        <div id="ai-attr-wrap"></div>
       </div>
+      <div class="trace-drawer" id="trace-drawer"></div>
       <pre class="sql-drawer" id="sql-drawer"></pre>
 
       <!-- Workspace Content: Interactive Report Grid OR Chart Workspace -->
@@ -652,9 +786,9 @@
   <div class="drawer-hdr">
     <strong id="drawer-title">دستیار هوشمند SQL / Agent / Docs</strong>
     <div style="display:flex;gap:6px;align-items:center;">
-      <select class="ir-select" id="chat-mode-sel" style="height:30px;min-width:92px;font-size:12px;">
+      <select class="ir-select" id="chat-mode-sel" style="height:30px;min-width:96px;font-size:12px;">
+        <option value="agent" selected>Agent</option>
         <option value="sql">SQL</option>
-        <option value="agent">Agent</option>
         <option value="rag">Docs</option>
         <option value="chat">Chat</option>
       </select>
@@ -707,13 +841,25 @@ const I18N = {
     totalLbl: 'مجموع',
     extraColNone: '— بدون ستون اضافی —',
     countOpt: '* (تعداد ردیف‌ها)',
+    runBtn: 'اجرا',
+    searchPlaceholderAI: 'با هوش مصنوعی جستجو کنید... مثلاً: صفحات دارای نام فارسی را نمودار کن',
+    traceBtn: 'ردیابی',
+    verifiedLbl: 'تایید شده روی دیتابیس',
+    repairedLbl: 'تایید شده (اصلاح خودکار SQL)',
+    clarifyLbl: 'نیاز به شفاف‌سازی',
+    ragCitedLbl: 'مستندات استنادی',
+    errorLbl: 'خطا',
+    assumptionsLbl: 'فرضیات:',
+    rowsBadge: 'ردیف',
+    copySql: 'کپی SQL',
+    copied: 'کپی شد',
   },
   en: {
     brand: 'AI Interactive Report System',
     connectDb: 'Connect DB',
     aiChat: 'AI Chat',
     langToggle: 'فارسی',
-    searchPlaceholderAI: 'Search with AI... e.g. Show completed orders as a pie chart by region',
+    searchPlaceholderAI: 'Ask AI to filter, sort, or chart... e.g. Pie chart of sales by region',
     searchPlaceholderRow: 'Search rows in report...',
     searchWithAI: 'Search with AI',
     rowSearch: 'Row Search',
@@ -742,6 +888,17 @@ const I18N = {
     totalLbl: 'Total',
     extraColNone: '— None —',
     countOpt: '* (Row Count)',
+    runBtn: 'Run',
+    traceBtn: 'Trace',
+    verifiedLbl: 'Verified on DB',
+    repairedLbl: 'Verified (SQL Repaired)',
+    clarifyLbl: 'Clarification Needed',
+    ragCitedLbl: 'Grounded in Docs',
+    errorLbl: 'Error',
+    assumptionsLbl: 'Assumptions:',
+    rowsBadge: 'rows',
+    copySql: 'Copy SQL',
+    copied: 'Copied',
   }
 };
 
@@ -763,8 +920,10 @@ let state = {
   chartHeight: 370,
   customSql: '',
   lastResult: null,
-  aiBanner: null,     // { text, isError }
+  aiBanner: null,     // { text, isError, isClarify, loading, clarification, attribution }
+  pendingClarification: null,
   showSql: false,
+  showTrace: false,
   busy: false,
   savedReportId: '__primary__',
   chatMessages: [],
@@ -802,6 +961,10 @@ function updateStaticLabels() {
   document.getElementById('open-db-btn').textContent = t('connectDb');
   document.getElementById('open-chat-btn').textContent = t('aiChat');
   document.getElementById('lang-btn').textContent = t('langToggle');
+  const runBtn = document.getElementById('search-run-btn');
+  if (runBtn) runBtn.textContent = t('runBtn');
+  const traceBtn = document.getElementById('toggle-trace-btn');
+  if (traceBtn) traceBtn.textContent = t('traceBtn');
   document.getElementById('search-input').placeholder = state.searchMode === 'ai' ? t('searchPlaceholderAI') : t('searchPlaceholderRow');
   const db = state.meta && state.meta.database;
   if (db) {
@@ -898,6 +1061,8 @@ async function resetReport(clearSearch = true) {
   state.customSql = '';
   state.savedReportId = '__primary__';
   state.aiBanner = null;
+  state.pendingClarification = null;
+  state.showTrace = false;
   state.visibleColumns = tmeta ? tmeta.column_meta.map(c => c.name) : [];
   if (clearSearch) {
     state.searchText = '';
@@ -934,12 +1099,15 @@ async function fetchReport() {
   renderAll();
 }
 
-async function runAISearch(promptText) {
+async function runAISearch(promptText, opts = {}) {
   const q = (promptText ?? document.getElementById('search-input').value).trim();
   if (!q || state.busy) return;
+  const clarCtx = opts.clarificationContext || state.pendingClarification || null;
   state.searchText = q;
   document.getElementById('search-input').value = q;
   state.busy = true;
+  const runBtn = document.getElementById('search-run-btn');
+  if (runBtn) runBtn.disabled = true;
   state.aiBanner = { text: t('runningAI'), isError: false, loading: true };
   renderBanner();
 
@@ -957,27 +1125,52 @@ async function runAISearch(promptText) {
         visible_columns: state.visibleColumns,
         page_size: state.pageSize,
         chart_config: state.chartConfig,
+        clarification_context: clarCtx,
+        force_execute: !!opts.forceExecute,
       })
     });
     state.lastResult = res;
-    state.filters = res.filters || [];
-    state.sortBy = res.sort_by || '';
-    state.sortDir = res.sort_dir || 'asc';
-    state.page = res.page || 1;
-    state.customSql = res.custom_sql || '';
-    if (res.visible_columns && res.visible_columns.length) state.visibleColumns = res.visible_columns;
-    if (res.chart_config) state.chartConfig = res.chart_config;
-    state.view = res.view || 'report';
-    state.aiBanner = {
-      text: `${res.ai_answer || (state.lang === 'fa' ? 'گزارش با هوش مصنوعی به‌روزرسانی شد.' : 'Report updated with AI.')} (${res.ai_latency_s}s)`,
-      isError: false,
-    };
+    if (res.needs_clarification && res.clarification) {
+      state.pendingClarification = res.clarification;
+      state.aiBanner = {
+        text: res.clarification.question || res.ai_answer,
+        isError: false,
+        isClarify: true,
+        clarification: res.clarification,
+        attribution: res.attribution || null,
+      };
+    } else {
+      state.pendingClarification = null;
+      state.filters = res.filters || [];
+      state.sortBy = res.sort_by || '';
+      state.sortDir = res.sort_dir || 'asc';
+      state.page = res.page || 1;
+      state.customSql = res.custom_sql || '';
+      if (res.visible_columns && res.visible_columns.length) state.visibleColumns = res.visible_columns;
+      if (res.chart_config) state.chartConfig = res.chart_config;
+      state.view = res.view || 'report';
+      state.aiBanner = {
+        text: `${res.ai_answer || (state.lang === 'fa' ? 'گزارش با هوش مصنوعی به‌روزرسانی شد.' : 'Report updated with AI.')} (${res.ai_latency_s}s)`,
+        isError: false,
+        isClarify: false,
+        attribution: res.attribution || null,
+      };
+    }
   } catch (ex) {
+    state.pendingClarification = null;
     state.aiBanner = { text: 'AI Error: ' + ex.message, isError: true };
   } finally {
     state.busy = false;
+    if (runBtn) runBtn.disabled = false;
     renderAll();
   }
+}
+
+function pickReportClarification(idx) {
+  const clar = state.pendingClarification;
+  if (!clar || !clar.options || !clar.options[idx]) return;
+  const opt = clar.options[idx];
+  runAISearch(opt.prompt || opt.label, { clarificationContext: clar, forceExecute: true });
 }
 
 /* ---------------- RENDERING ---------------- */
@@ -1077,18 +1270,108 @@ function renderChipsBar() {
   document.getElementById('chips-bar').innerHTML = parts.join('');
 }
 
+function renderAttributionHtml(attr) {
+  if (!attr || !attr.status) return '';
+  const statusMap = {
+    verified: { cls: 'verified', icon: '✓', lbl: t('verifiedLbl') },
+    repaired: { cls: 'repaired', icon: '✓', lbl: t('repairedLbl') },
+    clarification_needed: { cls: 'clarification_needed', icon: '?', lbl: t('clarifyLbl') },
+    rag_cited: { cls: 'rag_cited', icon: '✓', lbl: t('ragCitedLbl') },
+    error: { cls: 'error', icon: '!', lbl: t('errorLbl') },
+    chat: { cls: 'chat', icon: '•', lbl: 'AI' },
+  };
+  const st = statusMap[attr.status] || statusMap.chat;
+  const chips = [];
+  if (attr.db_engine && attr.status !== 'chat') {
+    const tbls = (attr.tables_used && attr.tables_used.length) ? ` · ${attr.tables_used.join(', ')}` : '';
+    chips.push(`<span class="attr-chip" title="${esc(attr.db_label || attr.db_engine)}">${esc(attr.db_engine + tbls)}</span>`);
+  }
+  if (attr.row_count !== null && attr.row_count !== undefined && attr.verified) {
+    chips.push(`<span class="attr-chip">${esc(attr.row_count)} ${esc(t('rowsBadge'))}</span>`);
+  }
+  if (attr.model) {
+    chips.push(`<span class="attr-chip" style="direction:ltr;">${esc(formatModelLabel(attr.model, ''))}</span>`);
+  }
+  if (attr.citations && attr.citations.length) {
+    attr.citations.slice(0, 3).forEach(c => {
+      chips.push(`<span class="attr-chip" title="${esc(c.snippet || '')}">${esc(c.source)} (${Math.round((c.score || 0) * 100)}%)</span>`);
+    });
+  }
+  let html = `<div class="attr-bar"><span class="attr-badge ${st.cls}">${st.icon} ${esc(st.lbl)}</span>${chips.join('')}</div>`;
+  if (attr.assumptions && attr.assumptions.length) {
+    html += `<div class="attr-assumptions"><strong>${esc(t('assumptionsLbl'))}</strong> ${attr.assumptions.map(a => `<span class="attr-chip">${esc(a)}</span>`).join('')}</div>`;
+  }
+  return html;
+}
+
+function renderTraceHtml(attr) {
+  const steps = (attr && attr.steps) || [];
+  if (!steps.length) return '';
+  return steps.map(s => {
+    const icon = s.status === 'error' ? '✕' : (s.status === 'warn' ? '!' : '✓');
+    const dt = s.latency_s ? `<span style="color:var(--muted);margin-inline-start:auto;font-variant-numeric:tabular-nums;">${esc(s.latency_s)}s</span>` : '';
+    return `<div class="trace-step"><span class="trace-phase ${esc(s.phase || '')}">${esc(s.phase || 'step')}</span><span>${icon} ${esc(s.label || '')}</span>${dt}</div>`;
+  }).join('');
+}
+
+function copySqlText(btn) {
+  const sqlText = [state.lastResult && state.lastResult.sql, state.lastResult && state.lastResult.chart_sql].filter(Boolean).join('\n\n-- Chart SQL:\n');
+  if (!sqlText || !navigator.clipboard) return;
+  navigator.clipboard.writeText(sqlText).then(() => {
+    btn.textContent = t('copied');
+    setTimeout(() => { btn.textContent = t('copySql'); }, 1400);
+  }).catch(() => {});
+}
+
 function renderBanner() {
   const el = document.getElementById('ai-banner');
   const txt = document.getElementById('ai-banner-text');
+  const clarEl = document.getElementById('ai-clarify-wrap');
+  const attrEl = document.getElementById('ai-attr-wrap');
+  const traceBtn = document.getElementById('toggle-trace-btn');
+  const traceEl = document.getElementById('trace-drawer');
   const sqlEl = document.getElementById('sql-drawer');
+
+  // Update row count pill in subbar
+  const rcPill = document.getElementById('row-count-pill');
+  if (rcPill && state.lastResult && typeof state.lastResult.total_rows === 'number') {
+    rcPill.style.display = 'inline-flex';
+    rcPill.textContent = `${state.lastResult.total_rows} ${t('rowsBadge')}`;
+  } else if (rcPill) {
+    rcPill.style.display = 'none';
+  }
+
   if (!state.aiBanner) {
     el.className = 'ai-banner';
+    clarEl.innerHTML = '';
+    attrEl.innerHTML = '';
+    traceBtn.style.display = 'none';
+    traceEl.classList.remove('open');
   } else {
-    el.className = 'ai-banner show' + (state.aiBanner.isError ? ' error' : '');
-    txt.innerHTML = (state.aiBanner.loading ? '<span class="spinner" style="margin-inline-end:8px;vertical-align:middle;"></span>' : '') + esc(state.aiBanner.text);
+    el.className = 'ai-banner show' + (state.aiBanner.isError ? ' error' : (state.aiBanner.isClarify ? ' clarify' : ''));
+    txt.innerHTML = (state.aiBanner.loading ? '<span class="spinner" style="margin-inline-end:8px;vertical-align:middle;"></span>' : '') + `<strong>${esc(state.aiBanner.text)}</strong>`;
+    const clar = state.aiBanner.clarification;
+    if (clar && clar.options && clar.options.length) {
+      clarEl.innerHTML = `
+        ${clar.reason ? `<div class="clarify-reason">${esc(clar.reason)}</div>` : ''}
+        <div class="clarify-options">
+          ${clar.options.map((o, i) => `<button type="button" class="clarify-opt-btn" onclick="pickReportClarification(${i})">${esc(o.label)}</button>`).join('')}
+        </div>
+      `;
+    } else {
+      clarEl.innerHTML = '';
+    }
+    const attr = state.aiBanner.attribution || null;
+    attrEl.innerHTML = renderAttributionHtml(attr);
+    const hasSteps = !!(attr && attr.steps && attr.steps.length);
+    traceBtn.style.display = hasSteps ? 'inline-flex' : 'none';
+    traceEl.innerHTML = hasSteps ? renderTraceHtml(attr) : '';
+    traceEl.classList.toggle('open', state.showTrace && hasSteps);
   }
   const sqlText = [state.lastResult && state.lastResult.sql, state.lastResult && state.lastResult.chart_sql].filter(Boolean).join('\n\n-- Chart SQL:\n');
-  sqlEl.textContent = sqlText || '-- No SQL executed yet';
+  sqlEl.innerHTML = sqlText
+    ? `<button type="button" class="sql-copy-btn" onclick="copySqlText(this)">${esc(t('copySql'))}</button>${esc(sqlText)}`
+    : '-- No SQL executed yet';
   sqlEl.classList.toggle('open', state.showSql && !!sqlText);
 }
 
@@ -1290,6 +1573,7 @@ function closeModal(id) { document.getElementById(id).classList.remove('open'); 
 function switchView(v) { state.view = v; renderAll(); }
 function closeChartTab() { state.chartConfig = null; state.view = 'report'; fetchReport(); }
 function toggleSql() { state.showSql = !state.showSql; renderBanner(); }
+function toggleTrace() { state.showTrace = !state.showTrace; renderBanner(); }
 function toggleFilter(idx) { state.filters[idx].enabled = state.filters[idx].enabled === false ? true : false; state.page = 1; fetchReport(); }
 function removeFilter(idx) { state.filters.splice(idx, 1); state.page = 1; fetchReport(); }
 function clearRowSearch() { state.searchText = ''; document.getElementById('search-input').value = ''; state.page = 1; fetchReport(); }
@@ -1787,45 +2071,97 @@ function toggleChatDrawer(open) {
 function renderChat() {
   const body = document.getElementById('chat-body');
   if (!state.chatMessages.length) {
-    body.innerHTML = `<div class="empty-state">${state.lang === 'fa' ? 'سوال SQL، تحلیل عامل هوشمند (Agent) یا جستجوی مستندات بپرسید.' : 'Ask multi-table SQL, Agent tool analysis, or RAG Docs questions.'}</div>`;
+    body.innerHTML = `<div class="empty-state">${state.lang === 'fa' ? 'سوال SQL، تحلیل عامل هوشمند (Agent) یا جستجوی مستندات بپرسید. در موارد مبهم، دستیار از شما سوال شفاف‌سازی می‌پرسد.' : 'Ask multi-table SQL, Agent tool analysis, or RAG Docs questions. For ambiguous queries, the agent asks clarifying options before running.'}</div>`;
     return;
   }
-  body.innerHTML = state.chatMessages.map(m => {
+  const chartsToDraw = [];
+  body.innerHTML = state.chatMessages.map((m, idx) => {
     if (m.role === 'user') return `<div class="chat-msg user">${esc(m.content)}</div>`;
     if (m.loading) return `<div class="chat-msg ai"><span class="spinner"></span> Running ${esc(m.mode.toUpperCase())}...</div>`;
     let extra = '';
-    if (m.sql) extra += `<pre style="background:#0F172A;color:#E2E8F0;padding:8px;border-radius:6px;font-size:11.5px;overflow-x:auto;direction:ltr;text-align:left;margin-top:8px;">${esc(m.sql)}</pre>`;
+    if (m.clarification && m.clarification.options && m.clarification.options.length) {
+      extra += `
+        ${m.clarification.reason ? `<div class="clarify-reason" style="margin-top:4px;">${esc(m.clarification.reason)}</div>` : ''}
+        <div class="clarify-options">
+          ${m.clarification.options.map((o, oi) => `<button type="button" class="clarify-opt-btn" onclick="pickChatClarification(${idx}, ${oi})">${esc(o.label)}</button>`).join('')}
+        </div>
+      `;
+    }
+    if (m.chart && m.chart.labels && m.chart.labels.length) {
+      const cid = `chat-chart-${idx}`;
+      chartsToDraw.push({ id: cid, chart: m.chart });
+      extra += `<div style="margin-top:8px;padding:8px;background:#fff;border:1px solid var(--border);border-radius:8px;"><canvas id="${cid}" height="210"></canvas></div>`;
+    }
     if (m.rows && m.rows.length) {
       const cols = Object.keys(m.rows[0]);
-      extra += `<div style="overflow:auto;max-height:180px;margin-top:8px;border:1px solid var(--border);border-radius:6px;"><table class="ir-table"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${m.rows.slice(0, 10).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      extra += `<div style="overflow:auto;max-height:170px;margin-top:8px;border:1px solid var(--border);border-radius:6px;"><table class="ir-table"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${m.rows.slice(0, 10).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     }
-    return `<div class="chat-msg ai"><div>${esc(m.content || '')}</div>${extra}<div style="font-size:11px;color:var(--muted);margin-top:6px;">${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</div></div>`;
+    if (m.sql) {
+      extra += `<details style="margin-top:8px;"><summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:var(--accent);">SQL</summary><pre style="background:#0F172A;color:#E2E8F0;padding:8px;border-radius:6px;font-size:11.5px;overflow-x:auto;direction:ltr;text-align:left;margin:5px 0 0;">${esc(m.sql)}</pre></details>`;
+    }
+    if (m.attribution && m.attribution.steps && m.attribution.steps.length) {
+      extra += `<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:var(--soft);">${esc(t('traceBtn'))} (${m.attribution.steps.length})</summary><div style="margin-top:4px;padding:6px 8px;background:#fff;border:1px solid var(--border);border-radius:6px;">${renderTraceHtml(m.attribution)}</div></details>`;
+    }
+    const attrHtml = m.attribution ? `<div style="margin-top:8px;">${renderAttributionHtml(m.attribution)}</div>` : '';
+    return `<div class="chat-msg ai"><div>${esc(m.content || '')}</div>${extra}${attrHtml}<div style="font-size:11px;color:var(--muted);margin-top:5px;">${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</div></div>`;
   }).join('');
+  chartsToDraw.forEach(c => drawChart(c.id, c.chart, 210));
   body.scrollTop = body.scrollHeight;
 }
 
-document.getElementById('chat-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const inp = document.getElementById('chat-input');
-  const promptTxt = inp.value.trim();
+function pickChatClarification(msgIdx, optIdx) {
+  const m = state.chatMessages[msgIdx];
+  if (!m || !m.clarification || !m.clarification.options || !m.clarification.options[optIdx]) return;
+  const opt = m.clarification.options[optIdx];
+  submitChatPrompt(opt.prompt || opt.label);
+}
+
+async function submitChatPrompt(promptTxt) {
+  const txt = (promptTxt || '').trim();
   const mode = document.getElementById('chat-mode-sel').value;
-  if (!promptTxt || state.chatBusy) return;
-  inp.value = '';
-  state.chatMessages.push({ role: 'user', mode, content: promptTxt });
+  if (!txt || state.chatBusy) return;
+  const history = state.chatMessages
+    .filter(m => !m.loading && m.content)
+    .slice(-6)
+    .map(m => ({ role: m.role, content: m.content }));
+  state.chatMessages.push({ role: 'user', mode, content: txt });
   state.chatMessages.push({ role: 'assistant', mode, loading: true });
   state.chatBusy = true;
   renderChat();
   try {
-    const res = await apiFetch('/api/ui/chat', { method: 'POST', body: JSON.stringify({ mode, prompt: promptTxt }) });
+    const res = await apiFetch('/api/ui/chat', {
+      method: 'POST',
+      body: JSON.stringify({ mode, prompt: txt, lang: state.lang, history })
+    });
     state.chatMessages[state.chatMessages.length - 1] = {
-      role: 'assistant', mode: res.mode, content: res.answer, sql: res.sql, rows: res.rows, latency_s: res.latency_s
+      role: 'assistant',
+      mode: res.mode,
+      content: res.answer,
+      sql: res.sql,
+      rows: res.rows,
+      chart: res.chart,
+      clarification: res.needs_clarification ? res.clarification : null,
+      attribution: res.attribution || null,
+      latency_s: res.latency_s,
     };
   } catch (ex) {
-    state.chatMessages[state.chatMessages.length - 1] = { role: 'assistant', mode, content: 'Error: ' + ex.message, latency_s: 0 };
+    state.chatMessages[state.chatMessages.length - 1] = {
+      role: 'assistant', mode, content: 'Error: ' + ex.message,
+      attribution: { status: 'error', verified: false }, latency_s: 0
+    };
   } finally {
     state.chatBusy = false;
     renderChat();
   }
+}
+
+document.getElementById('chat-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const inp = document.getElementById('chat-input');
+  const promptTxt = inp.value.trim();
+  if (!promptTxt || state.chatBusy) return;
+  inp.value = '';
+  submitChatPrompt(promptTxt);
 });
 
 /* ---------------- EVENT WIRING ---------------- */
@@ -1865,7 +2201,26 @@ document.getElementById('lang-btn').addEventListener('click', () => setLang(stat
 document.getElementById('open-db-btn').addEventListener('click', () => { renderBuiltinDbCards(); openModal('db-modal'); });
 document.getElementById('open-chat-btn').addEventListener('click', () => toggleChatDrawer(true));
 document.getElementById('toggle-sql-btn').addEventListener('click', toggleSql);
-document.getElementById('close-banner-btn').addEventListener('click', () => { state.aiBanner = null; renderBanner(); });
+document.getElementById('toggle-trace-btn').addEventListener('click', toggleTrace);
+document.getElementById('close-banner-btn').addEventListener('click', () => {
+  state.aiBanner = null; state.pendingClarification = null; state.showTrace = false; renderBanner();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    closeMenus();
+    document.querySelectorAll('.modal-bg.open').forEach(m => m.classList.remove('open'));
+    toggleChatDrawer(false);
+  }
+});
+let _resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(_resizeTimer);
+  _resizeTimer = setTimeout(() => {
+    if (state.view === 'chart' && state.lastResult && state.lastResult.chart) {
+      drawChart('report-chart-canvas', state.lastResult.chart, state.chartHeight);
+    }
+  }, 150);
+});
 
 document.getElementById('actions-btn').addEventListener('click', e => {
   e.stopPropagation();

@@ -9,10 +9,15 @@
 #
 # Environment variables (all optional):
 #   BACKEND         llamacpp (default, Qwen4-35B-A3B w/ Engram offload) | ollama | vllm
-#   QWEN4_QUANT     Unsloth Qwen4 quant for llamacpp (default: UD-IQ2_XS on T4, UD-IQ4_XS on L4+)
+#   MODEL_PATH      Custom path to an existing local .gguf file (single or split *-00001-of-*.gguf)
+#                   When set and present on disk, skips Hugging Face download completely.
+#   MODEL_URL       Optional direct URL to download a single custom .gguf file into MODEL_DIR
+#   MODEL_DIR       Directory for downloaded GGUF weights (default: /content/models/qwen4-35b-a3b)
 #   HF_REPO         Hugging Face GGUF repo for llamacpp (default: unsloth/Qwen4-35B-A3B-GGUF)
-#   MODEL           Model alias/tag (llamacpp: auto | ollama: qwen3.5:9b | vllm: Qwen/Qwen3.5-9B)
-#   MODEL_DIR       Local GGUF storage directory (default: /content/models/qwen4-35b-a3b)
+#   QWEN4_QUANT     Unsloth Qwen4 quant for llamacpp (default: UD-IQ2_XS on T4, UD-IQ4_XS on L4+)
+#                   T4-friendly options: UD-IQ1_M, UD-IQ2_XXS, UD-IQ2_XS, UD-IQ2_S
+#   ENGRAM_OFFLOAD  auto (default: offloads per_layer_token_embd=CPU for Qwen4) | on | off
+#   MODEL           Model alias/tag (llamacpp: auto from filename/quant | ollama: qwen3.5:9b | vllm: Qwen/Qwen3.5-9B)
 #   API_KEY         Bearer token for Oracle DBMS_CLOUD_AI (auto-generated unless NO_AUTH=1)
 #   NO_AUTH         Set to 1 to disable Bearer auth for open public UI testing
 #   PROXY_PORT      Local OpenAI-compatible proxy port (default: 8000)
@@ -25,8 +30,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="${BACKEND:-llamacpp}"
+MODEL_PATH="${MODEL_PATH:-}"
+MODEL_URL="${MODEL_URL:-}"
 HF_REPO="${HF_REPO:-unsloth/Qwen4-35B-A3B-GGUF}"
 MODEL_DIR="${MODEL_DIR:-/content/models/qwen4-35b-a3b}"
+ENGRAM_OFFLOAD="${ENGRAM_OFFLOAD:-auto}"
 PROXY_PORT="${PROXY_PORT:-8000}"
 THINKING_MODE="${THINKING_MODE:-off}"
 TLS_MODE="${TLS_MODE:-auto}"
@@ -75,7 +83,18 @@ if [[ "${BACKEND}" == "llamacpp" ]]; then
     QWEN4_QUANT="${QWEN4_QUANT:-UD-IQ2_XS}"
     LLAMA_CTX="${LLAMA_CONTEXT_LENGTH:-16384}"
   fi
-  MODEL="${MODEL:-Qwen4-35B-A3B-${QWEN4_QUANT}}"
+  if [[ -n "${MODEL_PATH}" ]]; then
+    _base_name="$(basename "${MODEL_PATH}")"
+    _base_name="${_base_name%.gguf}"
+    _base_name="${_base_name%-00001-of-*}"
+    MODEL="${MODEL:-${_base_name}}"
+  elif [[ -n "${MODEL_URL}" ]]; then
+    _base_name="$(basename "${MODEL_URL%%\?*}")"
+    _base_name="${_base_name%.gguf}"
+    MODEL="${MODEL:-${_base_name}}"
+  else
+    MODEL="${MODEL:-Qwen4-35B-A3B-${QWEN4_QUANT}}"
+  fi
   UPSTREAM_PORT=8001
 elif [[ "${BACKEND}" == "ollama" ]]; then
   MODEL="${MODEL:-qwen3.5:9b}"
@@ -147,36 +166,67 @@ if [[ "${BACKEND}" == "llamacpp" ]]; then
   fi
   echo "[llamacpp] Using ${CUDA_VER} plugin (/usr/local/lib/ollama/${CUDA_VER}/libggml-cuda.so)"
 
-  # Download 2-part Unsloth Qwen4-35B-A3B GGUF (part 1: 35B MoE core, part 2: 20.5B Engram table)
+  # Resolve GGUF weights file:
+  #   1. Custom local path (MODEL_PATH=/path/to/file.gguf or directory containing *.gguf)
+  #   2. Custom direct download URL (MODEL_URL=https://.../model.gguf)
+  #   3. Default Hugging Face Qwen4-35B-A3B split repo (HF_REPO + QWEN4_QUANT)
   mkdir -p "${MODEL_DIR}"
   if ! command -v aria2c >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
     apt-get update -qq && apt-get install -y -qq aria2 >/dev/null 2>&1 || true
   fi
 
-  PART1="Qwen4-35B-A3B-${QWEN4_QUANT}-00001-of-00002.gguf"
-  PART2="Qwen4-35B-A3B-${QWEN4_QUANT}-00002-of-00002.gguf"
-  BASE_DL="https://huggingface.co/${HF_REPO}/resolve/main/${QWEN4_QUANT}"
-
-  for fname in "${PART1}" "${PART2}"; do
-    dest="${MODEL_DIR}/${fname}"
-    if [[ -f "${dest}" ]] && [[ "$(stat -c%s "${dest}" 2>/dev/null || stat -f%z "${dest}")" -gt 1000000000 ]]; then
-      echo "[llamacpp] Cached: ${fname}"
-    else
-      echo "[llamacpp] Downloading ${fname} from ${HF_REPO}..."
-      if command -v aria2c >/dev/null 2>&1; then
-        aria2c -x 16 -s 16 -k 16M --summary-interval=5 --console-log-level=notice \
-          -d "${MODEL_DIR}" -o "${fname}" "${BASE_DL}/${fname}"
-      else
-        curl -fL --retry 3 -o "${dest}" "${BASE_DL}/${fname}"
-      fi
+  download_gguf() {
+    local url="$1"
+    local dir="$2"
+    local fname="$3"
+    local dest="${dir}/${fname}"
+    if [[ -f "${dest}" ]] && [[ "$(stat -c%s "${dest}" 2>/dev/null || stat -f%z "${dest}")" -gt 100000000 ]]; then
+      echo "[llamacpp] Cached: ${dest}"
+      return 0
     fi
-  done
+    echo "[llamacpp] Downloading ${fname}..."
+    if command -v aria2c >/dev/null 2>&1; then
+      aria2c -x 16 -s 16 -k 16M --summary-interval=5 --console-log-level=notice \
+        -d "${dir}" -o "${fname}" "${url}"
+    else
+      curl -fL --retry 3 -o "${dest}" "${url}"
+    fi
+  }
+
+  RESOLVED_GGUF=""
+  if [[ -n "${MODEL_PATH}" ]]; then
+    if [[ -d "${MODEL_PATH}" ]]; then
+      # If user passed a directory, pick first *-00001-of-*.gguf or first *.gguf
+      RESOLVED_GGUF="$(find "${MODEL_PATH}" -maxdepth 2 -name '*-00001-of-*.gguf' | sort | head -n 1 || true)"
+      if [[ -z "${RESOLVED_GGUF}" ]]; then
+        RESOLVED_GGUF="$(find "${MODEL_PATH}" -maxdepth 2 -name '*.gguf' ! -name '*mmproj*' | sort | head -n 1 || true)"
+      fi
+    else
+      RESOLVED_GGUF="${MODEL_PATH}"
+    fi
+    if [[ -z "${RESOLVED_GGUF}" || ! -f "${RESOLVED_GGUF}" ]]; then
+      echo "[error] MODEL_PATH='${MODEL_PATH}' does not exist or contains no .gguf file." >&2
+      exit 1
+    fi
+    echo "[llamacpp] Using custom local GGUF weights: ${RESOLVED_GGUF}"
+  elif [[ -n "${MODEL_URL}" ]]; then
+    _url_fname="$(basename "${MODEL_URL%%\?*}")"
+    download_gguf "${MODEL_URL}" "${MODEL_DIR}" "${_url_fname}"
+    RESOLVED_GGUF="${MODEL_DIR}/${_url_fname}"
+  else
+    PART1="Qwen4-35B-A3B-${QWEN4_QUANT}-00001-of-00002.gguf"
+    PART2="Qwen4-35B-A3B-${QWEN4_QUANT}-00002-of-00002.gguf"
+    BASE_DL="https://huggingface.co/${HF_REPO}/resolve/main/${QWEN4_QUANT}"
+    download_gguf "${BASE_DL}/${PART1}" "${MODEL_DIR}" "${PART1}"
+    download_gguf "${BASE_DL}/${PART2}" "${MODEL_DIR}" "${PART2}"
+    RESOLVED_GGUF="${MODEL_DIR}/${PART1}"
+  fi
 
   pkill -f "llama-server" 2>/dev/null || true
   sleep 1
 
   LLAMA_ARGS=(
-    -m "${MODEL_DIR}/${PART1}"
+    -m "${RESOLVED_GGUF}"
     --alias "${MODEL}"
     --host 127.0.0.1
     --port "${UPSTREAM_PORT}"
@@ -188,16 +238,19 @@ if [[ "${BACKEND}" == "llamacpp" ]]; then
     --fit on
     --load-mode mmap
     --lazy-mode on
-    -ot "per_layer_token_embd=CPU"
     --flash-attn on
     --cache-type-k q8_0
     --cache-type-v q8_0
   )
+  if [[ "${ENGRAM_OFFLOAD}" == "on" || ( "${ENGRAM_OFFLOAD}" == "auto" && "${RESOLVED_GGUF,,}" == *qwen4* ) ]]; then
+    LLAMA_ARGS+=(-ot "per_layer_token_embd=CPU")
+    echo "[llamacpp] Engram offload enabled (-ot per_layer_token_embd=CPU, lazy mmap)."
+  fi
   if [[ "${THINKING_MODE}" == "off" ]]; then
     LLAMA_ARGS+=(--reasoning off --reasoning-budget 0)
   fi
 
-  echo "[llamacpp] Starting llama-server (${MODEL}, ctx=${LLAMA_CTX}, Engram lazy-mmap on CPU/SSD)..."
+  echo "[llamacpp] Starting llama-server (${MODEL}, path=${RESOLVED_GGUF}, ctx=${LLAMA_CTX})..."
   LD_LIBRARY_PATH="/usr/lib64-nvidia:/usr/local/lib/ollama/${CUDA_VER}:/usr/local/lib/ollama:${LD_LIBRARY_PATH:-}" \
   GGML_BACKEND_PATH="/usr/local/lib/ollama/${CUDA_VER}/libggml-cuda.so" \
   nohup "${LLAMA_BIN}" "${LLAMA_ARGS[@]}" </dev/null >"${LOG_DIR}/llama-server.log" 2>&1 &
@@ -516,6 +569,7 @@ info = {
     "gpu_tier": "${GPU_TIER}",
     "backend": "${BACKEND}",
     "model": "${MODEL}",
+    "model_path": "${RESOLVED_GGUF:-}",
     "thinking_mode": "${THINKING_MODE}",
     "tls_mode": "${TLS_MODE}",
     "auth_enabled": bool("${API_KEY}"),
