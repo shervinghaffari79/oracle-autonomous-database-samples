@@ -690,7 +690,17 @@ def _col_labels(col_name: str, comment: str | None = None) -> tuple[str, str]:
 
 
 def _normalize_chart_type(raw: str) -> str:
-    s = (raw or "").strip().lower().replace("_", "").replace("-", "").replace(" ", "")
+    s = (
+        (raw or "")
+        .strip()
+        .lower()
+        .replace("\u064a", "\u06cc")
+        .replace("\u0643", "\u06a9")
+        .replace("\u200c", "")
+        .replace("_", "")
+        .replace("-", "")
+        .replace(" ", "")
+    )
     mapping = {
         "bar": "bar",
         "column": "bar",
@@ -725,6 +735,166 @@ def _normalize_chart_type(raw: str) -> str:
 
 def _has_persian(text: str) -> bool:
     return bool(re.search(r"[\u0600-\u06FF]", text or ""))
+
+
+CHART_TYPE_LABELS_FA = {
+    "pie": "نمودار دایره‌ای",
+    "bar": "نمودار میله‌ای",
+    "horizontalBar": "نمودار میله‌ای افقی",
+    "line": "نمودار خطی",
+    "doughnut": "نمودار دونات",
+    "polarArea": "نمودار قطبی",
+    "radar": "نمودار راداری",
+    "scatter": "نمودار پراکندگی",
+    "bubble": "نمودار حبابی",
+}
+
+CHART_TYPE_LABELS_EN = {
+    "pie": "pie chart",
+    "bar": "bar chart",
+    "horizontalBar": "horizontal bar chart",
+    "line": "line chart",
+    "doughnut": "doughnut chart",
+    "polarArea": "polar area chart",
+    "radar": "radar chart",
+    "scatter": "scatter chart",
+    "bubble": "bubble chart",
+}
+
+_GENERIC_COL_TOKENS = {
+    "id", "code", "name", "type", "num", "number", "no", "key", "ref",
+    "order", "orders", "page", "pages", "user", "users", "system",
+    "production", "carpet", "total", "count", "sum", "avg", "min", "max",
+    "all", "row", "rows", "item", "items", "list", "chart", "report",
+    "value", "data", "info", "table", "show", "display",
+    "نام", "نوع", "شماره", "کد", "شناسه", "تعداد", "مجموع", "میانگین",
+    "کل", "سفارش", "سفارشات", "سفارشها", "تولید", "فرش", "صفحه", "صفحات",
+    "کاربر", "کاربران", "سیستم", "سامانه", "گزارش", "نمودار", "ردیف",
+    "ردیفها", "فیلتر", "مقدار", "نمایش", "لیست", "جدول",
+}
+
+
+def _norm_text(text: str) -> str:
+    if not text:
+        return ""
+    out = str(text).lower()
+    out = out.replace("\u064a", "\u06cc").replace("\u0643", "\u06a9")
+    out = out.replace("\u200c", " ")
+    out = re.sub(r"[\u064b-\u065f\u0670]", "", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    return out
+
+
+def _is_identifier_column(col_meta: dict) -> bool:
+    name = (col_meta.get("name") or "").upper()
+    if name in (
+        "ID", "UUID", "GUID", "USERNAME", "USER_NAME", "EMAIL",
+        "PHONE", "MOBILE", "SSN", "NATIONAL_CODE", "CODE", "REF", "REFERENCE",
+    ):
+        return True
+    if name.endswith(
+        ("_ID", "_CODE", "_NO", "_NUM", "_NUMBER", "_KEY", "_UUID", "_GUID", "_SERIAL", "_SKU", "_REF")
+    ):
+        return True
+    lfa = _norm_text(col_meta.get("label_fa") or "")
+    if lfa.startswith(("کد ", "شماره ", "شناسه ")) or lfa in ("شناسه", "نام کاربری", "کد", "شماره"):
+        return True
+    len_ = _norm_text(col_meta.get("label_en") or "")
+    if len_.endswith((" id", " code", " number", " no", " key", " sku")) or len_ in ("id", "code", "username"):
+        return True
+    return False
+
+
+def _is_date_column(col_meta: dict) -> bool:
+    dtype = (col_meta.get("type") or "").upper()
+    if "DATE" in dtype or "TIME" in dtype:
+        return True
+    name = (col_meta.get("name") or "").upper()
+    if name in ("DATE", "CREATED", "UPDATED") or name.endswith(("_DATE", "_AT", "_TIME", "_TIMESTAMP", "_DT")):
+        return True
+    lfa = _norm_text(col_meta.get("label_fa") or "")
+    return "تاریخ" in lfa
+
+
+def _prompt_mentions_column(prompt: str, col_meta: dict) -> bool:
+    np = _norm_text(prompt)
+    if not np or not col_meta:
+        return False
+    np_compact = np.replace(" ", "")
+
+    def _matches_phrase(phrase: str) -> bool:
+        ph = _norm_text(phrase)
+        if not ph or len(ph) < 2:
+            return False
+        if ph.isascii():
+            return bool(re.search(rf"(?<![a-z0-9_]){re.escape(ph)}(?![a-z0-9_])", np))
+        if ph in np:
+            return True
+        if " " in ph and len(ph) >= 4 and ph.replace(" ", "") in np_compact:
+            return True
+        return False
+
+    cname = (col_meta.get("name") or "").strip().lower()
+    len_raw = (col_meta.get("label_en") or "").strip()
+    lfa_raw = (col_meta.get("label_fa") or "").strip()
+
+    exact_phrases = [
+        cname,
+        cname.replace("_", " "),
+        len_raw,
+        re.sub(r"\s*\([^)]*\)", "", len_raw).strip(),
+        lfa_raw,
+        re.sub(r"\s*\([^)]*\)", "", lfa_raw).strip(),
+    ]
+    if any(_matches_phrase(ph) for ph in exact_phrases if ph):
+        return True
+
+    # Identifier columns (ORDER_CODE, ORDER_ID, PAGE_ID, etc.) must be named explicitly
+    # by full phrase so generic nouns like "سفارش" ("orders") never falsely match "شماره سفارش".
+    if _is_identifier_column(col_meta):
+        return False
+
+    # For non-identifier multi-word labels, also allow matching distinctive single tokens
+    # (e.g. "ماشین" -> MACHINE_TYPE, "بافت" -> WEAVE_TYPE, "جنس" -> CARPET_MATERIAL, "واحد" -> FACTORY_UNIT)
+    for raw in (len_raw, lfa_raw):
+        cleaned = _norm_text(re.sub(r"\s*\([^)]*\)", "", raw))
+        parts = cleaned.split()
+        if len(parts) < 2:
+            continue
+        for tok in parts:
+            if len(tok) < 3 or tok in _GENERIC_COL_TOKENS:
+                continue
+            if tok.isascii():
+                if re.search(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", np):
+                    return True
+            else:
+                if re.search(rf"(?<![\u0600-\u06FFa-z0-9_]){re.escape(tok)}", np):
+                    return True
+    return False
+
+
+def _format_metric_label(agg: str, val_meta: dict | None, lang: str = "en") -> str:
+    a = (agg or "count").lower()
+    if a == "count" or not val_meta:
+        return "تعداد" if lang == "fa" else "Count"
+    col_lbl = val_meta["label_fa"] if lang == "fa" else val_meta["label_en"]
+    if lang == "fa":
+        fa_map = {
+            "sum": f"مجموع {col_lbl}",
+            "avg": f"میانگین {col_lbl}",
+            "min": f"کمینه {col_lbl}",
+            "max": f"بیشینه {col_lbl}",
+            "none": col_lbl,
+        }
+        return fa_map.get(a, f"{a.upper()}({col_lbl})")
+    en_map = {
+        "sum": f"Sum of {col_lbl}",
+        "avg": f"Avg of {col_lbl}",
+        "min": f"Min of {col_lbl}",
+        "max": f"Max of {col_lbl}",
+        "none": col_lbl,
+    }
+    return en_map.get(a, f"{a.upper()}({col_lbl})")
 
 
 def _format_filter_label(col_meta: dict, op: str, value, lang: str = "en") -> str:
@@ -1388,11 +1558,18 @@ class ApexSelectAIBackend:
         if agg not in SUPPORTED_AGGREGATIONS:
             agg = "count"
 
-        # Resolve label column
+        # Resolve label column (prefer meaningful non-identifier categorical columns over ID/code/date)
         lbl_req = str(chart_config.get("label_column") or "").strip()
         lbl_meta = col_lookup.get(lbl_req.lower()) if lbl_req else None
         if not lbl_meta:
-            lbl_meta = text_cols[-1] if text_cols else cols[0]
+            non_id_cat = [c for c in text_cols if not _is_identifier_column(c) and not _is_date_column(c)]
+            non_id_text = [c for c in text_cols if not _is_identifier_column(c)]
+            if non_id_cat:
+                lbl_meta = non_id_cat[0]
+            elif non_id_text:
+                lbl_meta = non_id_text[0]
+            else:
+                lbl_meta = text_cols[-1] if text_cols else cols[0]
         lbl_col = lbl_meta["name"]
 
         # Resolve value column
@@ -1730,6 +1907,637 @@ class ApexSelectAIBackend:
             "citations": citations or [],
         }
 
+    def _clean_plan_filters(self, raw_filters, col_lookup: dict, lang: str) -> list[dict]:
+        cleaned = []
+        if not isinstance(raw_filters, list):
+            return cleaned
+        ts_ms = int(time.time() * 1000)
+        for idx, f in enumerate(raw_filters):
+            if not isinstance(f, dict):
+                continue
+            cm = col_lookup.get(str(f.get("column") or "").lower())
+            if not cm:
+                continue
+            op = str(f.get("op") or "eq").lower()
+            if op not in SUPPORTED_FILTER_OPS:
+                continue
+            val = f.get("value")
+            lbl = str(f.get("label") or "").strip() or _format_filter_label(cm, op, val, lang=lang)
+            cleaned.append(
+                {
+                    "id": str(f.get("id") or f"ai_{ts_ms}_{idx}"),
+                    "column": cm["name"],
+                    "op": op,
+                    "value": val,
+                    "enabled": bool(f.get("enabled", True)),
+                    "label": lbl,
+                }
+            )
+        return cleaned
+
+    def _merge_filters(self, cur_filters: list[dict], f_action: str, cleaned_new: list[dict]) -> list[dict]:
+        act = (f_action or "keep").lower()
+        if act == "clear":
+            return []
+        if act == "replace":
+            return list(cleaned_new)
+        if act == "add":
+            existing_keys = {(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters}
+            merged = list(cur_filters)
+            for nf in cleaned_new:
+                k = (nf["column"], nf["op"], str(nf["value"]))
+                if k not in existing_keys:
+                    merged.append(nf)
+                    existing_keys.add(k)
+            return merged
+        return list(cur_filters)
+
+    def _filtered_column_cardinalities(
+        self,
+        table_meta: dict,
+        where_sql: str,
+        params,
+        candidate_cols: list[dict],
+        is_oracle: bool,
+    ) -> dict[str, int]:
+        if not candidate_cols:
+            return {}
+        tref = self._quote_table(table_meta["name"])
+        cols_slice = candidate_cols[:12]
+        exprs = [f'COUNT(DISTINCT "{c["name"]}") AS "C_{i}"' for i, c in enumerate(cols_slice)]
+        sql = f"SELECT {', '.join(exprs)} FROM {tref}{where_sql}"
+        try:
+            rows = self._run_select(sql, params=params, max_rows=1)
+            if not rows:
+                return {}
+            row = rows[0]
+            out = {}
+            for i, c in enumerate(cols_slice):
+                val = row.get(f"C_{i}")
+                if val is not None:
+                    out[c["name"]] = int(val)
+            return out
+        except Exception:
+            return {}
+
+    def _validate_chart_plan_ambiguity(
+        self,
+        *,
+        prompt: str,
+        table_meta: dict,
+        cur_filters: list[dict],
+        final_filters: list[dict],
+        merged_chart: dict,
+        cur_chart_cfg: dict,
+        where_sql: str,
+        params,
+        filtered_rows_count: int,
+        is_oracle: bool,
+        lang: str,
+    ) -> dict | None:
+        """
+        Post-plan deterministic guard preventing the LLM from silently defaulting a chart's
+        grouping dimension (`label_column`) to an unmentioned identifier (e.g. ORDER_CODE /
+        شماره سفارش), an equality-filtered constant column, or an arbitrary unmentioned category
+        when multiple valid categorical dimensions exist.
+        """
+        if filtered_rows_count <= 0:
+            return None
+
+        cols = table_meta.get("column_meta") or []
+        if not cols:
+            return None
+        col_lookup = {c["name"].lower(): c for c in cols}
+
+        ctype = _normalize_chart_type(merged_chart.get("type") or "bar")
+        if ctype in ("scatter", "bubble"):
+            return None
+
+        # Preserve chart-type switches on an already active chart (e.g. "نمودار میله ای هم" / "switch to doughnut")
+        prev_lbl = str(cur_chart_cfg.get("label_column") or "").strip().lower()
+        new_lbl = str(merged_chart.get("label_column") or "").strip().lower()
+        cur_sig = [(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters if f.get("enabled", True)]
+        fin_sig = [(f.get("column"), f.get("op"), str(f.get("value"))) for f in final_filters if f.get("enabled", True)]
+        filters_changed = cur_sig != fin_sig
+        if cur_chart_cfg.get("enabled") and prev_lbl and (not new_lbl or new_lbl == prev_lbl) and not filters_changed:
+            return None
+
+        lbl_req = str(merged_chart.get("label_column") or "").strip()
+        lbl_meta = col_lookup.get(lbl_req.lower()) if lbl_req else None
+
+        active_filters = [f for f in final_filters if f.get("enabled", True)]
+        eq_filtered_cols = {f["column"].upper() for f in active_filters if f.get("op") in ("eq", "is_null")}
+        all_filtered_cols = {f["column"].upper() for f in active_filters}
+        cur_filtered_cols = {f["column"].upper() for f in cur_filters if f.get("enabled", True)}
+
+        np = _norm_text(prompt)
+        pl = prompt.lower()
+        has_grouping_phrase = bool(
+            re.search(r"\b(by|per|grouped\s+by|group\s+by|across|for\s+each|broken\s+down\s+by)\b", pl)
+            or any(
+                k in np
+                for k in (
+                    "بر اساس",
+                    "به تفکیک",
+                    "برحسب",
+                    "بر حسب",
+                    "گروه بندی",
+                    "دسته بندی",
+                    "به ازای هر",
+                    "تفکیک",
+                )
+            )
+        )
+
+        text_cols = [c for c in cols if not c["is_numeric"]]
+        cards = self._filtered_column_cardinalities(table_meta, where_sql, params, text_cols[:12], is_oracle)
+
+        # If user explicitly named the chosen label_column (and it isn't solely a filter column
+        # collapsed to a single constant value without an explicit grouping phrase), honor it.
+        lbl_mentioned = bool(lbl_meta and _prompt_mentions_column(prompt, lbl_meta))
+        if lbl_mentioned:
+            lbl_up = lbl_meta["name"].upper()
+            collapsed_filter_col = (
+                lbl_up in eq_filtered_cols
+                or (
+                    lbl_up in all_filtered_cols
+                    and filtered_rows_count > 1
+                    and cards.get(lbl_meta["name"], 2) <= 1
+                )
+            )
+            if not (collapsed_filter_col and not has_grouping_phrase):
+                return None
+
+        # Build ranked eligible categorical grouping candidates from the filtered subset
+        cat_candidates = []
+        date_candidates = []
+        fallback_cats = []
+        for c in text_cols:
+            if _is_identifier_column(c):
+                continue
+            cname_up = c["name"].upper()
+            if cname_up in eq_filtered_cols:
+                continue
+            distinct_cnt = cards.get(c["name"])
+            if not _is_date_column(c):
+                fallback_cats.append(c)
+            if filtered_rows_count > 1 and distinct_cnt is not None and distinct_cnt <= 1:
+                continue
+            if _is_date_column(c):
+                date_candidates.append(c)
+            else:
+                cat_candidates.append(c)
+
+        # Prefer clean lower-cardinality grouping dimensions (e.g. REGION / CATEGORY / MACHINE_TYPE)
+        # over near-unique high-cardinality text columns (e.g. COMPANY_NAME / FULL_NAME)
+        if filtered_rows_count > 2 and cards:
+            cat_candidates.sort(
+                key=lambda c: (
+                    1 if cards.get(c["name"], 0) >= filtered_rows_count else 0,
+                    cards.get(c["name"], 999999),
+                )
+            )
+
+        ordered_candidates = (
+            (date_candidates + cat_candidates) if ctype == "line" else (cat_candidates + date_candidates)
+        )
+        if not ordered_candidates and not fallback_cats:
+            return None
+
+        extra_requested = bool(str(merged_chart.get("extra_column") or "").strip())
+
+        # Evaluate deterministic chart-grouping ambiguity triggers
+        missing_label = lbl_meta is None
+        unmentioned_id = bool(lbl_meta and _is_identifier_column(lbl_meta))
+        constant_or_eq_filtered = bool(
+            lbl_meta
+            and (
+                lbl_meta["name"].upper() in eq_filtered_cols
+                or (filtered_rows_count > 1 and cards.get(lbl_meta["name"], 2) <= 1)
+            )
+        )
+        high_card_1to1 = bool(
+            lbl_meta
+            and filtered_rows_count >= 4
+            and cards.get(lbl_meta["name"], 0) == filtered_rows_count
+            and not extra_requested
+            and any(1 < cards.get(c["name"], 0) < filtered_rows_count for c in cat_candidates)
+        )
+        ambiguous_multi_cat = bool(
+            not extra_requested
+            and not has_grouping_phrase
+            and len(ordered_candidates) >= 2
+            and not (lbl_meta and lbl_meta["name"].upper() in cur_filtered_cols and not filters_changed)
+        )
+
+        if not (missing_label or unmentioned_id or constant_or_eq_filtered or high_card_1to1 or ambiguous_multi_cat):
+            return None
+
+        # Resolve planned metric so suggestions preserve user's intended aggregation cleanly
+        num_cols = [c for c in cols if c["is_numeric"] and not _is_identifier_column(c)]
+        agg = str(merged_chart.get("aggregation") or "count").lower()
+        if agg not in SUPPORTED_AGGREGATIONS:
+            agg = "count"
+        val_req = str(merged_chart.get("value_column") or "*").strip()
+        val_meta = col_lookup.get(val_req.lower()) if val_req and val_req != "*" else None
+        if agg != "count" and not val_meta:
+            val_meta = num_cols[-1] if num_cols else None
+            if not val_meta:
+                agg = "count"
+        val_col = val_meta["name"] if val_meta else "*"
+
+        ctype_fa = CHART_TYPE_LABELS_FA.get(ctype, "نمودار")
+        ctype_en = CHART_TYPE_LABELS_EN.get(ctype, "chart")
+        metric_fa = _format_metric_label(agg, val_meta, "fa")
+        metric_en = _format_metric_label(agg, val_meta, "en")
+
+        chosen_cands = (ordered_candidates or fallback_cats)[:3]
+        options = []
+        for c in chosen_cands:
+            c_fa = c["label_fa"]
+            c_en = c["label_en"]
+            opt_chart = {
+                "enabled": True,
+                "type": ctype,
+                "label_column": c["name"],
+                "value_column": val_col,
+                "aggregation": agg,
+                "extra_column": str(merged_chart.get("extra_column") or ""),
+                "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
+                "title": f"{metric_fa} بر اساس {c_fa}" if lang == "fa" else f"{metric_en} by {c_en}",
+            }
+            options.append(
+                {
+                    "label": f"بر اساس {c_fa} ({metric_fa})" if lang == "fa" else f"By {c_en} ({metric_en})",
+                    "prompt": (
+                        f"{ctype_fa} {metric_fa} بر اساس {c_fa} را نمایش بده"
+                        if lang == "fa"
+                        else f"Show {ctype_en} of {metric_en} grouped by {c_en}"
+                    ),
+                    "resolved_plan": {
+                        "view": "chart",
+                        "filters_action": "keep",
+                        "chart_config": opt_chart,
+                        "answer": (
+                            f"{ctype_fa} بر اساس {c_fa} و {metric_fa} نمایش داده می‌شود."
+                            if lang == "fa"
+                            else f"Showing {ctype_en} of {metric_en} grouped by {c_en}."
+                        ),
+                    },
+                }
+            )
+
+        # Add a helpful 4th alternative-metric option on the top category when appropriate
+        if chosen_cands and len(options) < 4:
+            c0 = chosen_cands[0]
+            alt_opt = None
+            if agg != "count":
+                # If value_column was only mentioned in a filter, offer another numeric metric or row count
+                alt_num = next(
+                    (nc for nc in num_cols if not val_meta or nc["name"] != val_meta["name"]),
+                    None,
+                )
+                if val_meta and val_meta["name"].upper() in all_filtered_cols and alt_num:
+                    alt_m_fa = _format_metric_label("sum", alt_num, "fa")
+                    alt_m_en = _format_metric_label("sum", alt_num, "en")
+                    alt_chart = {
+                        "enabled": True,
+                        "type": ctype,
+                        "label_column": c0["name"],
+                        "value_column": alt_num["name"],
+                        "aggregation": "sum",
+                        "extra_column": str(merged_chart.get("extra_column") or ""),
+                        "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
+                        "title": f"{alt_m_fa} بر اساس {c0['label_fa']}" if lang == "fa" else f"{alt_m_en} by {c0['label_en']}",
+                    }
+                    alt_opt = {
+                        "label": f"بر اساس {c0['label_fa']} ({alt_m_fa})" if lang == "fa" else f"By {c0['label_en']} ({alt_m_en})",
+                        "prompt": (
+                            f"{ctype_fa} {alt_m_fa} بر اساس {c0['label_fa']} را نمایش بده"
+                            if lang == "fa"
+                            else f"Show {ctype_en} of {alt_m_en} grouped by {c0['label_en']}"
+                        ),
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": alt_chart,
+                            "answer": (
+                                f"{ctype_fa} بر اساس {c0['label_fa']} و {alt_m_fa} نمایش داده می‌شود."
+                                if lang == "fa"
+                                else f"Showing {ctype_en} of {alt_m_en} grouped by {c0['label_en']}."
+                            ),
+                        },
+                    }
+                else:
+                    cnt_chart = {
+                        "enabled": True,
+                        "type": ctype,
+                        "label_column": c0["name"],
+                        "value_column": "*",
+                        "aggregation": "count",
+                        "extra_column": str(merged_chart.get("extra_column") or ""),
+                        "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
+                        "title": f"تعداد بر اساس {c0['label_fa']}" if lang == "fa" else f"Count by {c0['label_en']}",
+                    }
+                    alt_opt = {
+                        "label": f"بر اساس {c0['label_fa']} (تعداد ردیف‌ها)" if lang == "fa" else f"By {c0['label_en']} (Row Count)",
+                        "prompt": (
+                            f"{ctype_fa} تعداد ردیف‌ها بر اساس {c0['label_fa']} را نمایش بده"
+                            if lang == "fa"
+                            else f"Show {ctype_en} of row count grouped by {c0['label_en']}"
+                        ),
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": cnt_chart,
+                            "answer": (
+                                f"{ctype_fa} تعداد ردیف‌ها بر اساس {c0['label_fa']} نمایش داده می‌شود."
+                                if lang == "fa"
+                                else f"Showing {ctype_en} of row count grouped by {c0['label_en']}."
+                            ),
+                        },
+                    }
+            elif num_cols:
+                n0 = num_cols[0]
+                sum_fa = _format_metric_label("sum", n0, "fa")
+                sum_en = _format_metric_label("sum", n0, "en")
+                sum_chart = {
+                    "enabled": True,
+                    "type": ctype,
+                    "label_column": c0["name"],
+                    "value_column": n0["name"],
+                    "aggregation": "sum",
+                    "extra_column": str(merged_chart.get("extra_column") or ""),
+                    "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
+                    "title": f"{sum_fa} بر اساس {c0['label_fa']}" if lang == "fa" else f"{sum_en} by {c0['label_en']}",
+                }
+                alt_opt = {
+                    "label": f"بر اساس {c0['label_fa']} ({sum_fa})" if lang == "fa" else f"By {c0['label_en']} ({sum_en})",
+                    "prompt": (
+                        f"{ctype_fa} {sum_fa} بر اساس {c0['label_fa']} را نمایش بده"
+                        if lang == "fa"
+                        else f"Show {ctype_en} of {sum_en} grouped by {c0['label_en']}"
+                    ),
+                    "resolved_plan": {
+                        "view": "chart",
+                        "filters_action": "keep",
+                        "chart_config": sum_chart,
+                        "answer": (
+                            f"{ctype_fa} بر اساس {c0['label_fa']} و {sum_fa} نمایش داده می‌شود."
+                            if lang == "fa"
+                            else f"Showing {ctype_en} of {sum_en} grouped by {c0['label_en']}."
+                        ),
+                    },
+                }
+            if alt_opt:
+                options.append(alt_opt)
+
+        filter_labels = [f.get("label", "") for f in active_filters if f.get("label")]
+        if lang == "fa":
+            if filter_labels:
+                question = (
+                    f"فیلترهای {'، '.join(filter_labels)} اعمال شد ({filtered_rows_count} ردیف). "
+                    f"ستون دسته‌بندی {ctype_fa} مشخص نشده است؛ بر اساس کدام ستون رسم شود؟"
+                )
+            else:
+                question = f"ستون دسته‌بندی {ctype_fa} در درخواست مشخص نشده است؛ نمودار بر اساس کدام ستون رسم شود؟"
+            if unmentioned_id and lbl_meta:
+                reason = (
+                    f"از انتخاب پیش‌فرض ستون شناسه «{lbl_meta['label_fa']}» که در درخواست شما ذکر نشده بود جلوگیری شد. "
+                    "یکی از گزینه‌های زیر را انتخاب کنید یا نام ستون دلخواه را بنویسید."
+                )
+            elif constant_or_eq_filtered and lbl_meta:
+                reason = f"ستون «{lbl_meta['label_fa']}» قبلاً روی یک مقدار ثابت فیلتر شده و برای دسته‌بندی نمودار مناسب نیست."
+            else:
+                cand_names = "، ".join(c["label_fa"] for c in chosen_cands)
+                reason = f"ستون‌های دسته‌بندی معتبر در داده‌های فیلترشده: {cand_names}"
+        else:
+            if filter_labels:
+                question = (
+                    f"Filters applied ({', '.join(filter_labels)} — {filtered_rows_count} matching rows). "
+                    f"Which column should the {ctype_en} group by?"
+                )
+            else:
+                question = f"No grouping column was specified for the {ctype_en}. Which column should I group by?"
+            if unmentioned_id and lbl_meta:
+                reason = (
+                    f"Prevented silently defaulting to unmentioned identifier column '{lbl_meta['label_en']}'. "
+                    "Pick a grouping dimension below or type any column name."
+                )
+            elif constant_or_eq_filtered and lbl_meta:
+                reason = f"Column '{lbl_meta['label_en']}' is already filtered to a single value and cannot meaningfully slice the chart."
+            else:
+                cand_names = ", ".join(c["label_en"] for c in chosen_cands)
+                reason = f"Eligible grouping dimensions on filtered data: {cand_names}"
+
+        return {
+            "kind": "chart_grouping",
+            "original_prompt": prompt,
+            "question": question,
+            "reason": reason,
+            "pending_chart": {
+                "enabled": True,
+                "type": ctype,
+                "value_column": val_col,
+                "aggregation": agg,
+                "extra_column": str(merged_chart.get("extra_column") or ""),
+                "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
+            },
+            "options": options,
+        }
+
+    def _try_freeform_chart_clarification(
+        self,
+        prompt: str,
+        clar_ctx: dict,
+        table_meta: dict,
+        lang: str,
+    ) -> dict | None:
+        """
+        If the user answers a `chart_grouping` clarification by typing a short column name
+        (e.g. 'واحد تولید', 'بر اساس شماره سفارش', 'MACHINE_TYPE'), resolve it instantly
+        with zero extra LLM call while keeping all active filters.
+        """
+        if not isinstance(clar_ctx, dict) or clar_ctx.get("kind") != "chart_grouping":
+            return None
+        pending = clar_ctx.get("pending_chart")
+        if not isinstance(pending, dict):
+            return None
+
+        np = _norm_text(prompt)
+        words = np.split()
+        if not words or len(words) > 6:
+            return None
+
+        # Defer to LLM if user is changing filters, resetting, switching to table/list, or changing metrics
+        complex_markers = (
+            "پاک", "همه", "حذف", "لیست", "جدول", "بیشتر", "کمتر", "فقط", "مرتب",
+            "تعداد", "مجموع", "میانگین", "کمینه", "بیشینه",
+            "reset", "clear", "all", "table", "list", "only", "where", "sort",
+            "count", "sum", "avg", "average", "min", "max", ">", "<", "=",
+        )
+        if any(m in np for m in complex_markers):
+            return None
+
+        cols = table_meta.get("column_meta") or []
+        matched = [c for c in cols if _prompt_mentions_column(prompt, c)]
+        if len(matched) != 1:
+            return None
+
+        lbl_meta = matched[0]
+        col_lookup = {c["name"].lower(): c for c in cols}
+        ctype = _normalize_chart_type(pending.get("type") or "bar")
+        agg = str(pending.get("aggregation") or "count").lower()
+        val_req = str(pending.get("value_column") or "*").strip()
+        val_meta = col_lookup.get(val_req.lower()) if val_req and val_req != "*" else None
+        val_col = val_meta["name"] if val_meta else "*"
+
+        ctype_fa = CHART_TYPE_LABELS_FA.get(ctype, "نمودار")
+        ctype_en = CHART_TYPE_LABELS_EN.get(ctype, "chart")
+        metric_fa = _format_metric_label(agg, val_meta, "fa")
+        metric_en = _format_metric_label(agg, val_meta, "en")
+
+        chart_cfg = {
+            "enabled": True,
+            "type": ctype,
+            "label_column": lbl_meta["name"],
+            "value_column": val_col,
+            "aggregation": agg,
+            "extra_column": str(pending.get("extra_column") or ""),
+            "sort_by": str(pending.get("sort_by") or "value_desc"),
+            "title": (
+                f"{metric_fa} بر اساس {lbl_meta['label_fa']}"
+                if lang == "fa"
+                else f"{metric_en} by {lbl_meta['label_en']}"
+            ),
+        }
+        return {
+            "view": "chart",
+            "filters_action": "keep",
+            "chart_config": chart_cfg,
+            "answer": (
+                f"{ctype_fa} بر اساس {lbl_meta['label_fa']} و {metric_fa} نمایش داده می‌شود."
+                if lang == "fa"
+                else f"Showing {ctype_en} of {metric_en} grouped by {lbl_meta['label_en']}."
+            ),
+        }
+
+    def _execute_resolved_plan(
+        self,
+        *,
+        resolved_plan: dict,
+        payload: dict,
+        table_meta: dict,
+        tname: str,
+        valid_tables: list[str],
+        lang: str,
+        cur_filters: list[dict],
+        cur_chart_cfg: dict,
+        cur_view: str,
+        cur_sort_by: str,
+        cur_sort_dir: str,
+        cur_vis_cols: list[str],
+        steps: list[dict],
+        t_start: float,
+        reason_label: str,
+    ) -> dict:
+        col_lookup = {c["name"].lower(): c for c in table_meta["column_meta"]}
+        f_action = str(resolved_plan.get("filters_action") or "keep").lower()
+        cleaned_new = self._clean_plan_filters(resolved_plan.get("filters"), col_lookup, lang)
+        final_filters = self._merge_filters(cur_filters, f_action, cleaned_new)
+
+        view = "chart" if str(resolved_plan.get("view") or cur_view).lower() == "chart" else "report"
+        plan_chart = resolved_plan.get("chart_config")
+        if isinstance(plan_chart, dict) and plan_chart:
+            merged_chart = dict(cur_chart_cfg) if isinstance(cur_chart_cfg, dict) else {}
+            for k, v in plan_chart.items():
+                if v is not None and v != "":
+                    merged_chart[k] = v
+                elif k == "extra_column" and v == "":
+                    merged_chart[k] = ""
+            merged_chart["enabled"] = bool(plan_chart.get("enabled", True))
+            if merged_chart.get("type"):
+                merged_chart["type"] = _normalize_chart_type(merged_chart["type"])
+            if view == "chart":
+                merged_chart["enabled"] = True
+        else:
+            merged_chart = dict(cur_chart_cfg) if isinstance(cur_chart_cfg, dict) else {}
+            if view == "chart" and not merged_chart.get("enabled"):
+                merged_chart["enabled"] = True
+
+        sort_by = str(resolved_plan.get("sort_by") or "").strip()
+        if not sort_by or sort_by.lower() not in col_lookup:
+            sort_by = cur_sort_by
+        sort_dir = str(resolved_plan.get("sort_dir") or cur_sort_dir or "asc").lower()
+        vis_cols = (
+            resolved_plan.get("visible_columns")
+            if isinstance(resolved_plan.get("visible_columns"), list) and resolved_plan.get("visible_columns")
+            else cur_vis_cols
+        )
+
+        steps.append({"phase": "ambiguity", "label": reason_label, "status": "ok"})
+        report_result = self.run_report_query(
+            {
+                "table": tname,
+                "lang": lang,
+                "filters": final_filters,
+                "sort_by": sort_by,
+                "sort_dir": sort_dir,
+                "visible_columns": vis_cols,
+                "page": 1,
+                "page_size": int(payload.get("page_size") or 15),
+                "chart_config": merged_chart if (view == "chart" or merged_chart.get("enabled")) else None,
+            }
+        )
+        steps.append(
+            {
+                "phase": "sql",
+                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)} matching rows)",
+                "latency_s": report_result.get("latency_s", 0),
+                "status": "ok",
+            }
+        )
+        if report_result.get("chart"):
+            ch = report_result["chart"]
+            steps.append(
+                {
+                    "phase": "chart",
+                    "label": f"Rendered {ch.get('type')} chart ({len(ch.get('labels') or [])} groups)",
+                    "status": "ok",
+                }
+            )
+
+        assumptions = ["Resolved from user clarification"]
+        if sort_by:
+            assumptions.append(f"Sorted by {sort_by} {sort_dir.upper()}")
+        applied_filter_labels = [f.get("label", "") for f in (report_result.get("filters") or []) if f.get("enabled", True)]
+
+        report_result["view"] = view if (view == "chart" and report_result.get("chart")) else "report"
+        report_result["chart_config"] = (
+            merged_chart if (view == "chart" or merged_chart.get("enabled")) else (cur_chart_cfg if cur_chart_cfg.get("enabled") else None)
+        )
+        report_result["needs_clarification"] = False
+        report_result["clarification"] = None
+        report_result["ai_answer"] = str(resolved_plan.get("answer") or "").strip() or (
+            "گزارش بر اساس انتخاب شما به‌روزرسانی شد." if lang == "fa" else "Report updated from your selection."
+        )
+        report_result["ai_action"] = "report_update"
+        report_result["ai_latency_s"] = round(time.time() - t_start, 2)
+        report_result["llm_latency_s"] = 0.0
+        report_result["attribution"] = self._build_attribution(
+            status="verified",
+            verified=True,
+            tables_used=self._tables_in_sql(report_result.get("sql") or "", valid_tables, tname),
+            row_count=report_result.get("total_rows"),
+            sql_executed=report_result.get("sql") or "",
+            chart_sql=report_result.get("chart_sql") or "",
+            sql_repaired=False,
+            filters_applied=applied_filter_labels,
+            assumptions=assumptions,
+            steps=steps,
+        )
+        return report_result
+
     def _detect_report_ambiguity(
         self,
         prompt: str,
@@ -1750,26 +2558,21 @@ class ApexSelectAIBackend:
             return None
 
         # Check if user explicitly referenced any column name or Persian/English label
-        mentioned_cols = []
-        for c in cols:
-            names = [c["name"].lower(), (c.get("label_en") or "").lower(), (c.get("label_fa") or "").lower()]
-            if any(n and len(n) >= 2 and n in pl for n in names):
-                mentioned_cols.append(c)
+        mentioned_cols = [c for c in cols if _prompt_mentions_column(prompt, c)]
 
-        cat_cols = [c for c in cols if not c["is_numeric"] and c["name"].upper() != "ID" and not c["name"].upper().endswith("_ID")]
+        non_id_cat = [c for c in cols if not c["is_numeric"] and not _is_identifier_column(c) and not _is_date_column(c)]
+        non_id_text = [c for c in cols if not c["is_numeric"] and not _is_identifier_column(c)]
+        cat_cols = non_id_cat or non_id_text or [c for c in cols if not c["is_numeric"]]
         num_cols = [
             c for c in cols
-            if c["is_numeric"]
-            and c["name"].upper() != "ID"
-            and not c["name"].upper().endswith("_ID")
-            and "NUMBER" not in c["name"].upper()
+            if c["is_numeric"] and not _is_identifier_column(c)
         ] or [c for c in cols if c["is_numeric"] and c["name"].upper() != "ID"]
         status_col = next((c for c in cols if "status" in c["name"].lower()), None)
 
         # Case 1: User says "filter/sort by name" when both ENGLISH_NAME and PERSIAN_NAME exist
-        has_en_name = any(c["name"].upper() == "ENGLISH_NAME" for c in cols)
-        has_fa_name = any(c["name"].upper() == "PERSIAN_NAME" for c in cols)
-        if has_en_name and has_fa_name:
+        en_name_col = next((c for c in cols if c["name"].upper() == "ENGLISH_NAME"), None)
+        fa_name_col = next((c for c in cols if c["name"].upper() == "PERSIAN_NAME"), None)
+        if en_name_col and fa_name_col:
             asks_generic_name = (
                 bool(re.search(r"\bname\b", pl)) and not any(k in pl for k in ("english", "persian", "farsi"))
             ) or (
@@ -1782,9 +2585,37 @@ class ApexSelectAIBackend:
                         "question": "این جدول دو ستون «نام انگلیسی» و «نام فارسی» دارد. کدام ستون مدنظر شماست؟",
                         "reason": "هر دو ستون نام انگلیسی و نام فارسی در جدول وجود دارند.",
                         "options": [
-                            {"label": "فیلتر بر اساس نام فارسی (غیرتهی)", "prompt": "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده"},
-                            {"label": "فیلتر بر اساس نام انگلیسی (غیرتهی)", "prompt": "آنهایی که نام انگلیسی دارند را بصورت لیست نمایش بده"},
-                            {"label": "مرتب‌سازی بر اساس نام فارسی", "prompt": "ردیف‌ها را بر اساس نام فارسی مرتب کن"},
+                            {
+                                "label": "فیلتر بر اساس نام فارسی (غیرتهی)",
+                                "prompt": "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده",
+                                "resolved_plan": {
+                                    "view": "report",
+                                    "filters_action": "replace",
+                                    "filters": [{"column": fa_name_col["name"], "op": "is_not_null", "value": None, "label": "نام فارسی تهی نباشد"}],
+                                    "answer": "ردیف‌هایی که نام فارسی دارند نمایش داده شدند.",
+                                },
+                            },
+                            {
+                                "label": "فیلتر بر اساس نام انگلیسی (غیرتهی)",
+                                "prompt": "آنهایی که نام انگلیسی دارند را بصورت لیست نمایش بده",
+                                "resolved_plan": {
+                                    "view": "report",
+                                    "filters_action": "replace",
+                                    "filters": [{"column": en_name_col["name"], "op": "is_not_null", "value": None, "label": "نام انگلیسی تهی نباشد"}],
+                                    "answer": "ردیف‌هایی که نام انگلیسی دارند نمایش داده شدند.",
+                                },
+                            },
+                            {
+                                "label": "مرتب‌سازی بر اساس نام فارسی",
+                                "prompt": "ردیف‌ها را بر اساس نام فارسی مرتب کن",
+                                "resolved_plan": {
+                                    "view": "report",
+                                    "filters_action": "keep",
+                                    "sort_by": fa_name_col["name"],
+                                    "sort_dir": "asc",
+                                    "answer": "ردیف‌ها بر اساس نام فارسی مرتب شدند.",
+                                },
+                            },
                         ],
                     }
                 return {
@@ -1792,9 +2623,37 @@ class ApexSelectAIBackend:
                     "question": "This table has both English Name and Persian Name columns. Which one would you like to use?",
                     "reason": "Multiple name columns matched your request (ENGLISH_NAME, PERSIAN_NAME).",
                     "options": [
-                        {"label": "Use Persian Name (non-empty)", "prompt": "Show rows where PERSIAN_NAME is not empty as a list"},
-                        {"label": "Use English Name (non-empty)", "prompt": "Show rows where ENGLISH_NAME is not empty as a list"},
-                        {"label": "Sort by English Name", "prompt": "Sort rows ascending by ENGLISH_NAME"},
+                        {
+                            "label": "Use Persian Name (non-empty)",
+                            "prompt": "Show rows where PERSIAN_NAME is not empty as a list",
+                            "resolved_plan": {
+                                "view": "report",
+                                "filters_action": "replace",
+                                "filters": [{"column": fa_name_col["name"], "op": "is_not_null", "value": None, "label": "Persian Name is not empty"}],
+                                "answer": "Showing rows where Persian Name is not empty.",
+                            },
+                        },
+                        {
+                            "label": "Use English Name (non-empty)",
+                            "prompt": "Show rows where ENGLISH_NAME is not empty as a list",
+                            "resolved_plan": {
+                                "view": "report",
+                                "filters_action": "replace",
+                                "filters": [{"column": en_name_col["name"], "op": "is_not_null", "value": None, "label": "English Name is not empty"}],
+                                "answer": "Showing rows where English Name is not empty.",
+                            },
+                        },
+                        {
+                            "label": "Sort by English Name",
+                            "prompt": "Sort rows ascending by ENGLISH_NAME",
+                            "resolved_plan": {
+                                "view": "report",
+                                "filters_action": "keep",
+                                "sort_by": en_name_col["name"],
+                                "sort_dir": "asc",
+                                "answer": "Sorted rows ascending by English Name.",
+                            },
+                        },
                     ],
                 }
 
@@ -1806,16 +2665,76 @@ class ApexSelectAIBackend:
             asks_chart_or_group = any(k in pl for k in ("chart", "pie", "bar", "line", "doughnut", "group", "count", "نمودار", "گروه", "تعداد"))
             if asks_status and not mentions_val and not asks_chart_or_group and len(vals) >= 2:
                 if lang == "fa":
-                    opts = [{"label": f"وضعیت = {v}", "prompt": f"فقط ردیف‌هایی که وضعیت آنها {v} است را نمایش بده"} for v in vals[:3]]
-                    opts.append({"label": "نمودار دایره‌ای بر اساس وضعیت", "prompt": "تعداد ردیف‌ها را بر اساس وضعیت بصورت نمودار دایره‌ای نمایش بده"})
+                    opts = [
+                        {
+                            "label": f"وضعیت = {v}",
+                            "prompt": f"فقط ردیف‌هایی که وضعیت آنها {v} است را نمایش بده",
+                            "resolved_plan": {
+                                "view": "report",
+                                "filters_action": "replace",
+                                "filters": [{"column": status_col["name"], "op": "eq", "value": v, "label": f"{status_col['label_fa']} = {v}"}],
+                                "answer": f"فیلتر {status_col['label_fa']} = {v} اعمال شد.",
+                            },
+                        }
+                        for v in vals[:3]
+                    ]
+                    opts.append(
+                        {
+                            "label": "نمودار دایره‌ای بر اساس وضعیت",
+                            "prompt": "تعداد ردیف‌ها را بر اساس وضعیت بصورت نمودار دایره‌ای نمایش بده",
+                            "resolved_plan": {
+                                "view": "chart",
+                                "filters_action": "keep",
+                                "chart_config": {
+                                    "enabled": True,
+                                    "type": "pie",
+                                    "label_column": status_col["name"],
+                                    "value_column": "*",
+                                    "aggregation": "count",
+                                    "title": f"تعداد بر اساس {status_col['label_fa']}",
+                                },
+                                "answer": f"نمودار دایره‌ای تعداد ردیف‌ها بر اساس {status_col['label_fa']} نمایش داده می‌شود.",
+                            },
+                        }
+                    )
                     return {
                         "original_prompt": prompt,
                         "question": f"کدام مقدار از ستون «{status_col['label_fa']}» را می‌خواهید فیلتر کنید؟",
                         "reason": f"مقادیر موجود در دیتابیس: {', '.join(vals)}",
                         "options": opts,
                     }
-                opts = [{"label": f"Status = {v}", "prompt": f"Filter rows where {status_col['name']} equals {v}"} for v in vals[:3]]
-                opts.append({"label": "Pie chart by Status", "prompt": f"Show a pie chart of row count grouped by {status_col['name']}"})
+                opts = [
+                    {
+                        "label": f"Status = {v}",
+                        "prompt": f"Filter rows where {status_col['name']} equals {v}",
+                        "resolved_plan": {
+                            "view": "report",
+                            "filters_action": "replace",
+                            "filters": [{"column": status_col["name"], "op": "eq", "value": v, "label": f"{status_col['label_en']} = {v}"}],
+                            "answer": f"Filtered where {status_col['label_en']} = {v}.",
+                        },
+                    }
+                    for v in vals[:3]
+                ]
+                opts.append(
+                    {
+                        "label": "Pie chart by Status",
+                        "prompt": f"Show a pie chart of row count grouped by {status_col['name']}",
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": {
+                                "enabled": True,
+                                "type": "pie",
+                                "label_column": status_col["name"],
+                                "value_column": "*",
+                                "aggregation": "count",
+                                "title": f"Count by {status_col['label_en']}",
+                            },
+                            "answer": f"Showing pie chart of row count grouped by {status_col['label_en']}.",
+                        },
+                    }
+                )
                 return {
                     "original_prompt": prompt,
                     "question": f"Which {status_col['label_en']} value would you like to filter on?",
@@ -1826,38 +2745,112 @@ class ApexSelectAIBackend:
         # Case 3: Bare / underspecified chart request with no prior chart and no column mentioned
         bare_chart = bool(
             re.fullmatch(
-                r"(?:show\s+)?(?:a\s+|me\s+a\s+)?(?:chart|graph|plot|visualize|visualization)(?:\s+please)?[.?!]?",
+                r"(?:show\s+)?(?:a\s+|me\s+a\s+)?(?:(?:pie|bar|line|doughnut|donut)\s+)?(?:chart|graph|plot|visualize|visualization)(?:\s+please)?[.?!]?",
                 pl,
             )
-            or re.fullmatch(r"(?:نمایش\s+|یک\s+)?نمودار(?:\s+بکش|\s+نشان\s+بده|\s+نمایش\s+بده)?[.؟!]?", p)
+            or re.fullmatch(
+                r"(?:نمایش\s+|یک\s+)?نمودار(?:\s+(?:دایره‌ای|دایره\s+ای|میله‌ای|میله\s+ای|خطی|دونات))?(?:\s+بکش|\s+نشان\s+بده|\s+نمایش\s+بده)?[.؟!]?",
+                p,
+            )
         )
         if bare_chart and not cur_chart_cfg.get("enabled") and not mentioned_cols:
             c1 = cat_cols[0] if cat_cols else cols[0]
             c2 = cat_cols[1] if len(cat_cols) > 1 else c1
             n1 = num_cols[0] if num_cols else None
+            req_type = "pie" if any(k in _norm_text(p) for k in ("pie", "دایره")) else (
+                "line" if any(k in _norm_text(p) for k in ("line", "خطی")) else (
+                    "doughnut" if any(k in _norm_text(p) for k in ("doughnut", "donut", "دونات")) else "bar"
+                )
+            )
             if lang == "fa":
+                t1 = req_type if req_type != "bar" else "pie"
+                t2 = req_type if req_type != "pie" else "bar"
                 opts = [
-                    {"label": f"نمودار دایره‌ای بر اساس {c1['label_fa']}", "prompt": f"تعداد ردیف‌ها را بر اساس {c1['label_fa']} بصورت نمودار دایره‌ای نمایش بده"},
-                    {"label": f"نمودار میله‌ای بر اساس {c2['label_fa']}", "prompt": f"تعداد ردیف‌ها را بر اساس {c2['label_fa']} بصورت نمودار میله‌ای نمایش بده"},
+                    {
+                        "label": f"{CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} بر اساس {c1['label_fa']}",
+                        "prompt": f"تعداد ردیف‌ها را بر اساس {c1['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} نمایش بده",
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": {"enabled": True, "type": t1, "label_column": c1["name"], "value_column": "*", "aggregation": "count", "title": f"تعداد بر اساس {c1['label_fa']}"},
+                            "answer": f"{CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} بر اساس {c1['label_fa']} نمایش داده می‌شود.",
+                        },
+                    },
+                    {
+                        "label": f"{CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} بر اساس {c2['label_fa']}",
+                        "prompt": f"تعداد ردیف‌ها را بر اساس {c2['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} نمایش بده",
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": {"enabled": True, "type": t2, "label_column": c2["name"], "value_column": "*", "aggregation": "count", "title": f"تعداد بر اساس {c2['label_fa']}"},
+                            "answer": f"{CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} بر اساس {c2['label_fa']} نمایش داده می‌شود.",
+                        },
+                    },
                 ]
                 if n1:
-                    opts.append({"label": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}", "prompt": f"مجموع {n1['label_fa']} را بر اساس {c1['label_fa']} بصورت نمودار میله‌ای نمایش بده"})
+                    opts.append(
+                        {
+                            "label": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}",
+                            "prompt": f"مجموع {n1['label_fa']} را بر اساس {c1['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(req_type, 'نمودار میله‌ای')} نمایش بده",
+                            "resolved_plan": {
+                                "view": "chart",
+                                "filters_action": "keep",
+                                "chart_config": {"enabled": True, "type": req_type, "label_column": c1["name"], "value_column": n1["name"], "aggregation": "sum", "title": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}"},
+                                "answer": f"{CHART_TYPE_LABELS_FA.get(req_type, 'نمودار میله‌ای')} مجموع {n1['label_fa']} بر اساس {c1['label_fa']} نمایش داده می‌شود.",
+                            },
+                        }
+                    )
                 return {
+                    "kind": "chart_grouping",
                     "original_prompt": prompt,
                     "question": f"نمودار جدول {table_meta['name']} بر اساس کدام ستون و معیار رسم شود؟",
                     "reason": "ستون دسته‌بندی یا معیار عددی در درخواست مشخص نشده است.",
+                    "pending_chart": {"enabled": True, "type": req_type, "value_column": "*", "aggregation": "count"},
                     "options": opts,
                 }
+            t1 = req_type if req_type != "bar" else "pie"
+            t2 = req_type if req_type != "pie" else "bar"
             opts = [
-                {"label": f"Pie chart: count by {c1['label_en']}", "prompt": f"Show a pie chart of row count grouped by {c1['name']}"},
-                {"label": f"Bar chart: count by {c2['label_en']}", "prompt": f"Show a bar chart of row count grouped by {c2['name']}"},
+                {
+                    "label": f"{CHART_TYPE_LABELS_EN.get(t1, 'Chart').title()}: count by {c1['label_en']}",
+                    "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(t1, 'chart')} of row count grouped by {c1['name']}",
+                    "resolved_plan": {
+                        "view": "chart",
+                        "filters_action": "keep",
+                        "chart_config": {"enabled": True, "type": t1, "label_column": c1["name"], "value_column": "*", "aggregation": "count", "title": f"Count by {c1['label_en']}"},
+                        "answer": f"Showing {CHART_TYPE_LABELS_EN.get(t1, 'chart')} of row count grouped by {c1['label_en']}.",
+                    },
+                },
+                {
+                    "label": f"{CHART_TYPE_LABELS_EN.get(t2, 'Chart').title()}: count by {c2['label_en']}",
+                    "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(t2, 'chart')} of row count grouped by {c2['name']}",
+                    "resolved_plan": {
+                        "view": "chart",
+                        "filters_action": "keep",
+                        "chart_config": {"enabled": True, "type": t2, "label_column": c2["name"], "value_column": "*", "aggregation": "count", "title": f"Count by {c2['label_en']}"},
+                        "answer": f"Showing {CHART_TYPE_LABELS_EN.get(t2, 'chart')} of row count grouped by {c2['label_en']}.",
+                    },
+                },
             ]
             if n1:
-                opts.append({"label": f"Bar chart: sum of {n1['label_en']} by {c1['label_en']}", "prompt": f"Show a bar chart of sum of {n1['name']} grouped by {c1['name']}"})
+                opts.append(
+                    {
+                        "label": f"{CHART_TYPE_LABELS_EN.get(req_type, 'Bar chart').title()}: sum of {n1['label_en']} by {c1['label_en']}",
+                        "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(req_type, 'bar chart')} of sum of {n1['name']} grouped by {c1['name']}",
+                        "resolved_plan": {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": {"enabled": True, "type": req_type, "label_column": c1["name"], "value_column": n1["name"], "aggregation": "sum", "title": f"Sum of {n1['label_en']} by {c1['label_en']}"},
+                            "answer": f"Showing {CHART_TYPE_LABELS_EN.get(req_type, 'bar chart')} of sum of {n1['label_en']} grouped by {c1['label_en']}.",
+                        },
+                    }
+                )
             return {
+                "kind": "chart_grouping",
                 "original_prompt": prompt,
                 "question": f"Which column and metric should the {table_meta['name']} chart visualize?",
                 "reason": "No grouping dimension or numeric metric was specified.",
+                "pending_chart": {"enabled": True, "type": req_type, "value_column": "*", "aggregation": "count"},
                 "options": opts,
             }
 
@@ -1869,7 +2862,17 @@ class ApexSelectAIBackend:
         if bare_top and not mentioned_cols and len(num_cols) >= 2 and not any(k in pl for k in ("all", "clear", "reset", "همه", "پاک")):
             if lang == "fa":
                 opts = [
-                    {"label": f"برترین‌ها بر اساس {nc['label_fa']}", "prompt": f"ردیف‌ها را بر اساس {nc['label_fa']} بصورت نزولی مرتب کن"}
+                    {
+                        "label": f"برترین‌ها بر اساس {nc['label_fa']}",
+                        "prompt": f"ردیف‌ها را بر اساس {nc['label_fa']} بصورت نزولی مرتب کن",
+                        "resolved_plan": {
+                            "view": "report",
+                            "filters_action": "keep",
+                            "sort_by": nc["name"],
+                            "sort_dir": "desc",
+                            "answer": f"ردیف‌ها بر اساس {nc['label_fa']} بصورت نزولی مرتب شدند.",
+                        },
+                    }
                     for nc in num_cols[:3]
                 ]
                 return {
@@ -1879,7 +2882,17 @@ class ApexSelectAIBackend:
                     "options": opts,
                 }
             opts = [
-                {"label": f"Rank by {nc['label_en']} (highest first)", "prompt": f"Sort {table_meta['name']} descending by {nc['name']}"}
+                {
+                    "label": f"Rank by {nc['label_en']} (highest first)",
+                    "prompt": f"Sort {table_meta['name']} descending by {nc['name']}",
+                    "resolved_plan": {
+                        "view": "report",
+                        "filters_action": "keep",
+                        "sort_by": nc["name"],
+                        "sort_dir": "desc",
+                        "answer": f"Sorted {table_meta['name']} descending by {nc['label_en']}.",
+                    },
+                }
                 for nc in num_cols[:3]
             ]
             return {
@@ -1960,6 +2973,7 @@ class ApexSelectAIBackend:
         cur_vis_cols = payload.get("visible_columns") or [c["name"] for c in table_meta["column_meta"]]
         clar_ctx = payload.get("clarification_context") or None
         force_execute = bool(payload.get("force_execute", False))
+        resolved_plan = payload.get("resolved_plan") if isinstance(payload.get("resolved_plan"), dict) else None
 
         steps = []
         samples = self._sample_column_values(table_meta, is_oracle)
@@ -1971,7 +2985,49 @@ class ApexSelectAIBackend:
             }
         )
 
-        # Deterministic ambiguity guard (skipped if user is already answering a clarification or force_execute=True)
+        # Fast-path 1: User clicked a structured clarification option carrying an exact resolved_plan (0 LLM calls)
+        if resolved_plan:
+            return self._execute_resolved_plan(
+                resolved_plan=resolved_plan,
+                payload=payload,
+                table_meta=table_meta,
+                tname=tname,
+                valid_tables=valid_tables,
+                lang=lang,
+                cur_filters=cur_filters,
+                cur_chart_cfg=cur_chart_cfg,
+                cur_view=cur_view,
+                cur_sort_by=cur_sort_by,
+                cur_sort_dir=cur_sort_dir,
+                cur_vis_cols=cur_vis_cols,
+                steps=steps,
+                t_start=t_start,
+                reason_label=f"Applied selected clarification directly (no extra LLM call): {prompt[:60]}",
+            )
+
+        # Fast-path 2: User answered a chart-grouping clarification by typing a concise column name (0 LLM calls)
+        if clar_ctx and isinstance(clar_ctx, dict):
+            freeform_plan = self._try_freeform_chart_clarification(prompt, clar_ctx, table_meta, lang)
+            if freeform_plan:
+                return self._execute_resolved_plan(
+                    resolved_plan=freeform_plan,
+                    payload=payload,
+                    table_meta=table_meta,
+                    tname=tname,
+                    valid_tables=valid_tables,
+                    lang=lang,
+                    cur_filters=cur_filters,
+                    cur_chart_cfg=cur_chart_cfg,
+                    cur_view=cur_view,
+                    cur_sort_by=cur_sort_by,
+                    cur_sort_dir=cur_sort_dir,
+                    cur_vis_cols=cur_vis_cols,
+                    steps=steps,
+                    t_start=t_start,
+                    reason_label=f"Matched grouping column from user reply (no extra LLM call): {prompt[:60]}",
+                )
+
+        # Deterministic pre-LLM ambiguity guard (skipped if user is already answering a clarification or force_execute=True)
         if not clar_ctx and not force_execute:
             amb = self._detect_report_ambiguity(prompt, table_meta, samples, cur_chart_cfg, lang)
             if amb:
@@ -2080,19 +3136,26 @@ Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with 
 
 Important rules:
 1. Prefer "action": "report_update" whenever the question can be answered unambiguously on the active table "{tname}".
-2. Use "action": "clarify" ONLY when the command is genuinely ambiguous (e.g., multiple columns or status values could match and guessing risks wrong results, or a metric/axis is completely missing). Provide 2 to 4 concrete clickable options grounded in the real columns/sample_values above. Do NOT ask for clarification when the command is clear!
-3. If the user asks to filter rows and view as a list/table (e.g. "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" / "show rows with non-empty X as a list"), set "view": "report", "filters_action": "replace", and add the filter chip (e.g. op="is_not_null", label="نام فارسی تهی نباشد").
-4. If the user asks to show a chart (pie/bar/line/doughnut/radar/polarArea/scatter/bubble) while filters are already active (e.g. "بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"), set "filters_action": "keep", "view": "chart", and populate "chart_config". When the user asks to ALSO show another column (e.g. page number / شماره صفحه) on a chart, set "extra_column" to that column name (e.g. "PAGE_NUMBER")!
-5. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
-6. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
-7. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
+2. Use "action": "clarify" when the command is genuinely ambiguous (e.g., multiple columns or status values could match, or a chart's grouping dimension/axis was NOT specified). Provide 2 to 4 concrete clickable options grounded in the real columns/sample_values above. Do NOT ask for clarification when the command is clear!
+3. NEVER silently guess an unmentioned identifier/code column (such as ORDER_CODE, ORDER_ID, PAGE_ID, USER_ID, USERNAME) or an equality-filtered column as chart_config.label_column! If the user specifies filters + a chart type (e.g. pie/bar chart) WITHOUT specifying which column to group by (no "by ..." / "بر اساس ..." / "به تفکیک ..."), return "action": "clarify", STILL populate the unambiguous "filters" and "filters_action" (so the filters are applied immediately), and ask which non-filtered categorical column to group the chart by.
+4. If the user asks to filter rows and view as a list/table (e.g. "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" / "show rows with non-empty X as a list"), set "view": "report", "filters_action": "replace", and add the filter chip (e.g. op="is_not_null", label="نام فارسی تهی نباشد").
+5. If the user asks to show a chart (pie/bar/line/doughnut/radar/polarArea/scatter/bubble) while filters are already active (e.g. "بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"), set "filters_action": "keep", "view": "chart", and populate "chart_config". When the user asks to ALSO show another column (e.g. page number / شماره صفحه) on a chart, set "extra_column" to that column name (e.g. "PAGE_NUMBER")!
+6. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
+7. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
+8. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
 """
 
         if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
+            active_f_note = (
+                f"\nAlready-applied active filters (keep with filters_action='keep' unless user asks to change/clear them): "
+                f"{json.dumps([f.get('label') or f.get('column') for f in cur_filters if f.get('enabled', True)], ensure_ascii=False)}"
+                if cur_filters
+                else ""
+            )
             user_content = (
                 f"Original ambiguous command: {clar_ctx.get('original_prompt')}\n"
                 f"Clarification question asked: {clar_ctx.get('question', '')}\n"
-                f"User's clarification answer: {prompt}\n"
+                f"User's clarification answer: {prompt}{active_f_note}\n"
                 "Now resolve and execute with action='report_update' or 'custom_sql' (do NOT ask for clarification again)."
             )
             steps.append({"phase": "ambiguity", "label": f"Applied user clarification: {prompt[:60]}", "status": "ok"})
@@ -2116,14 +3179,32 @@ Important rules:
 
         steps.append({"phase": "llm", "label": f"Planned '{action}' via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"})
 
-        # Handle LLM-initiated clarification cleanly without clobbering current grid
+        # Clean & merge filters before handling clarify so unambiguous filters are applied immediately
+        f_action = str(plan.get("filters_action") or "keep").lower()
+        cleaned_new = self._clean_plan_filters(plan.get("filters"), col_lookup, lang)
+        final_filters = self._merge_filters(cur_filters, f_action, cleaned_new)
+        filters_changed = (
+            [(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters if f.get("enabled", True)]
+            != [(f.get("column"), f.get("op"), str(f.get("value"))) for f in final_filters if f.get("enabled", True)]
+        )
+
+        # Handle LLM-initiated clarification cleanly while applying any unambiguous extracted filters
         if action == "clarify" and not force_execute and not clar_ctx:
             raw_clar = plan.get("clarification") if isinstance(plan.get("clarification"), dict) else {}
             q_txt = str(raw_clar.get("question") or plan.get("answer") or "").strip()
             opts = []
             for o in (raw_clar.get("options") or [])[:4]:
                 if isinstance(o, dict) and o.get("label"):
-                    opts.append({"label": str(o["label"]).strip(), "prompt": str(o.get("prompt") or o["label"]).strip()})
+                    opt_entry = {"label": str(o["label"]).strip(), "prompt": str(o.get("prompt") or o["label"]).strip()}
+                    if isinstance(o.get("resolved_plan"), dict):
+                        opt_entry["resolved_plan"] = o["resolved_plan"]
+                    elif isinstance(o.get("chart_config"), dict):
+                        opt_entry["resolved_plan"] = {
+                            "view": "chart",
+                            "filters_action": "keep",
+                            "chart_config": o["chart_config"],
+                        }
+                    opts.append(opt_entry)
             if q_txt and opts:
                 clar_obj = {
                     "original_prompt": prompt,
@@ -2131,22 +3212,41 @@ Important rules:
                     "reason": str(raw_clar.get("reason") or "").strip(),
                     "options": opts,
                 }
+                if isinstance(plan.get("chart_config"), dict) and plan["chart_config"].get("type"):
+                    clar_obj["kind"] = "chart_grouping"
+                    clar_obj["pending_chart"] = {
+                        "enabled": True,
+                        "type": _normalize_chart_type(plan["chart_config"].get("type")),
+                        "value_column": str(plan["chart_config"].get("value_column") or "*"),
+                        "aggregation": str(plan["chart_config"].get("aggregation") or "count").lower(),
+                        "extra_column": str(plan["chart_config"].get("extra_column") or ""),
+                        "sort_by": str(plan["chart_config"].get("sort_by") or "value_desc"),
+                    }
+                if filters_changed:
+                    steps.append(
+                        {
+                            "phase": "filter",
+                            "label": f"Applied {len(final_filters)} unambiguous filter(s) while awaiting clarification",
+                            "status": "ok",
+                        }
+                    )
                 steps.append({"phase": "ambiguity", "label": clar_obj["reason"] or "Requested user clarification", "status": "warn"})
+                keep_prev_chart = bool(not filters_changed and cur_view == "chart" and cur_chart_cfg.get("enabled"))
                 cur_state = self.run_report_query(
                     {
                         "table": tname,
                         "lang": lang,
-                        "filters": cur_filters,
+                        "filters": final_filters,
                         "sort_by": cur_sort_by,
                         "sort_dir": cur_sort_dir,
                         "visible_columns": cur_vis_cols,
                         "page": 1,
                         "page_size": int(payload.get("page_size") or 15),
-                        "chart_config": cur_chart_cfg if cur_chart_cfg.get("enabled") else None,
+                        "chart_config": cur_chart_cfg if keep_prev_chart else None,
                     }
                 )
-                cur_state["view"] = cur_view if (cur_view == "chart" and cur_state.get("chart")) else "report"
-                cur_state["chart_config"] = cur_chart_cfg if cur_chart_cfg.get("enabled") else None
+                cur_state["view"] = "chart" if (keep_prev_chart and cur_state.get("chart")) else "report"
+                cur_state["chart_config"] = cur_chart_cfg if keep_prev_chart else None
                 cur_state["needs_clarification"] = True
                 cur_state["clarification"] = clar_obj
                 cur_state["ai_action"] = "clarify"
@@ -2159,53 +3259,13 @@ Important rules:
                     tables_used=[tname],
                     row_count=cur_state.get("total_rows"),
                     sql_executed=cur_state.get("sql") or "",
-                    filters_applied=[f.get("label", "") for f in cur_filters if f.get("enabled", True)],
+                    filters_applied=[f.get("label", "") for f in (cur_state.get("filters") or []) if f.get("enabled", True)],
                     steps=steps,
                 )
                 return cur_state
             action = "report_update"
 
         view = "chart" if str(plan.get("view") or cur_view).lower() == "chart" else "report"
-
-        # Merge filters cleanly
-        f_action = str(plan.get("filters_action") or "keep").lower()
-        new_filters_raw = plan.get("filters") if isinstance(plan.get("filters"), list) else []
-        cleaned_new = []
-        for idx, f in enumerate(new_filters_raw):
-            if not isinstance(f, dict):
-                continue
-            cm = col_lookup.get(str(f.get("column") or "").lower())
-            if not cm:
-                continue
-            op = str(f.get("op") or "eq").lower()
-            if op not in SUPPORTED_FILTER_OPS:
-                continue
-            val = f.get("value")
-            lbl = str(f.get("label") or "").strip() or _format_filter_label(cm, op, val, lang=lang)
-            cleaned_new.append(
-                {
-                    "id": f"ai_{int(time.time() * 1000)}_{idx}",
-                    "column": cm["name"],
-                    "op": op,
-                    "value": val,
-                    "enabled": True,
-                    "label": lbl,
-                }
-            )
-
-        if f_action == "clear":
-            final_filters = []
-        elif f_action == "replace":
-            final_filters = cleaned_new
-        elif f_action == "add":
-            existing_keys = {(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters}
-            final_filters = list(cur_filters)
-            for nf in cleaned_new:
-                k = (nf["column"], nf["op"], str(nf["value"]))
-                if k not in existing_keys:
-                    final_filters.append(nf)
-        else:
-            final_filters = list(cur_filters)
 
         # Merge chart config cleanly
         plan_chart = plan.get("chart_config")
@@ -2235,6 +3295,71 @@ Important rules:
         custom_sql = _strip_sql_fences(plan.get("custom_sql") or "") if action == "custom_sql" else ""
         if custom_sql and not _is_readonly_select(custom_sql):
             custom_sql = ""
+
+        # Post-plan deterministic chart-grouping ambiguity guard:
+        # Never allow the LLM to silently default `label_column` to an unmentioned identifier
+        # (e.g. ORDER_CODE / شماره سفارش), an equality-filtered column, or an arbitrary category
+        # when multiple valid grouping columns exist. Apply the unambiguous filters immediately
+        # and ask a crisp follow-up with instant-apply options!
+        if view == "chart" and not force_execute and not clar_ctx and not custom_sql:
+            tref = self._quote_table(tname)
+            where_sql, where_params = self._build_where_clause(table_meta, final_filters, None, is_oracle)
+            cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}", params=where_params, max_rows=1)
+            filtered_cnt = int(cnt_rows[0]["CNT"]) if cnt_rows else 0
+            chart_amb = self._validate_chart_plan_ambiguity(
+                prompt=prompt,
+                table_meta=table_meta,
+                cur_filters=cur_filters,
+                final_filters=final_filters,
+                merged_chart=merged_chart,
+                cur_chart_cfg=cur_chart_cfg,
+                where_sql=where_sql,
+                params=where_params,
+                filtered_rows_count=filtered_cnt,
+                is_oracle=is_oracle,
+                lang=lang,
+            )
+            if chart_amb:
+                if filters_changed or final_filters:
+                    steps.append(
+                        {
+                            "phase": "filter",
+                            "label": f"Applied {len([f for f in final_filters if f.get('enabled', True)])} filter(s) ({filtered_cnt} matching rows)",
+                            "status": "ok",
+                        }
+                    )
+                steps.append({"phase": "ambiguity", "label": chart_amb["reason"], "status": "warn"})
+                filtered_state = self.run_report_query(
+                    {
+                        "table": tname,
+                        "lang": lang,
+                        "filters": final_filters,
+                        "sort_by": sort_by,
+                        "sort_dir": sort_dir,
+                        "visible_columns": vis_cols,
+                        "page": 1,
+                        "page_size": int(payload.get("page_size") or 15),
+                        "chart_config": None,
+                    }
+                )
+                filtered_state["view"] = "report"
+                filtered_state["chart_config"] = None
+                filtered_state["needs_clarification"] = True
+                filtered_state["clarification"] = chart_amb
+                filtered_state["ai_action"] = "clarify"
+                filtered_state["ai_answer"] = chart_amb["question"]
+                filtered_state["ai_latency_s"] = round(time.time() - t_start, 2)
+                filtered_state["llm_latency_s"] = round(llm_dt, 2)
+                filtered_state["attribution"] = self._build_attribution(
+                    status="clarification_needed",
+                    verified=False,
+                    tables_used=[tname],
+                    row_count=filtered_state.get("total_rows"),
+                    sql_executed=filtered_state.get("sql") or "",
+                    filters_applied=[f.get("label", "") for f in (filtered_state.get("filters") or []) if f.get("enabled", True)],
+                    steps=steps,
+                )
+                return filtered_state
 
         sql_repaired = False
         query_payload = {

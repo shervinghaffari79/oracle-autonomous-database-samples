@@ -812,7 +812,6 @@ const I18N = {
     connectDb: 'اتصال دیتابیس',
     aiChat: 'دستیار AI',
     langToggle: 'EN',
-    searchPlaceholderAI: 'با هوش مصنوعی جستجو کنید... مثلاً: آنهایی که نام فارسی دارند را بصورت لیست نمایش بده',
     searchPlaceholderRow: 'جستجو در ردیف‌های گزارش...',
     searchWithAI: 'Search with AI',
     rowSearch: 'Row Search',
@@ -1127,11 +1126,20 @@ async function runAISearch(promptText, opts = {}) {
         chart_config: state.chartConfig,
         clarification_context: clarCtx,
         force_execute: !!opts.forceExecute,
+        resolved_plan: opts.resolvedPlan || null,
       })
     });
     state.lastResult = res;
+    // Always sync applied filters/grid state even when pausing for chart-grouping clarification
+    if (Array.isArray(res.filters)) state.filters = res.filters;
+    if (typeof res.sort_by === 'string') state.sortBy = res.sort_by;
+    if (res.sort_dir) state.sortDir = res.sort_dir;
+    if (res.page) state.page = res.page;
+    if (res.visible_columns && res.visible_columns.length) state.visibleColumns = res.visible_columns;
     if (res.needs_clarification && res.clarification) {
       state.pendingClarification = res.clarification;
+      state.view = res.view || 'report';
+      state.chartConfig = res.chart_config || null;
       state.aiBanner = {
         text: res.clarification.question || res.ai_answer,
         isError: false,
@@ -1141,12 +1149,7 @@ async function runAISearch(promptText, opts = {}) {
       };
     } else {
       state.pendingClarification = null;
-      state.filters = res.filters || [];
-      state.sortBy = res.sort_by || '';
-      state.sortDir = res.sort_dir || 'asc';
-      state.page = res.page || 1;
       state.customSql = res.custom_sql || '';
-      if (res.visible_columns && res.visible_columns.length) state.visibleColumns = res.visible_columns;
       if (res.chart_config) state.chartConfig = res.chart_config;
       state.view = res.view || 'report';
       state.aiBanner = {
@@ -1170,7 +1173,17 @@ function pickReportClarification(idx) {
   const clar = state.pendingClarification;
   if (!clar || !clar.options || !clar.options[idx]) return;
   const opt = clar.options[idx];
-  runAISearch(opt.prompt || opt.label, { clarificationContext: clar, forceExecute: true });
+  runAISearch(opt.prompt || opt.label, {
+    clarificationContext: clar,
+    forceExecute: true,
+    resolvedPlan: opt.resolved_plan || null,
+  });
+}
+
+function dismissReportClarification() {
+  state.pendingClarification = null;
+  state.aiBanner = null;
+  renderBanner();
 }
 
 /* ---------------- RENDERING ---------------- */
@@ -1286,7 +1299,7 @@ function renderAttributionHtml(attr) {
     const tbls = (attr.tables_used && attr.tables_used.length) ? ` · ${attr.tables_used.join(', ')}` : '';
     chips.push(`<span class="attr-chip" title="${esc(attr.db_label || attr.db_engine)}">${esc(attr.db_engine + tbls)}</span>`);
   }
-  if (attr.row_count !== null && attr.row_count !== undefined && attr.verified) {
+  if (attr.row_count !== null && attr.row_count !== undefined && (attr.verified || (attr.status === 'clarification_needed' && attr.filters_applied && attr.filters_applied.length))) {
     chips.push(`<span class="attr-chip">${esc(attr.row_count)} ${esc(t('rowsBadge'))}</span>`);
   }
   if (attr.model) {
@@ -1356,6 +1369,7 @@ function renderBanner() {
         ${clar.reason ? `<div class="clarify-reason">${esc(clar.reason)}</div>` : ''}
         <div class="clarify-options">
           ${clar.options.map((o, i) => `<button type="button" class="clarify-opt-btn" onclick="pickReportClarification(${i})">${esc(o.label)}</button>`).join('')}
+          <button type="button" class="clarify-opt-btn" style="border-style:dashed;opacity:.75;" onclick="dismissReportClarification()" title="${state.lang === 'fa' ? 'بستن' : 'Dismiss'}">&times;</button>
         </div>
       `;
     } else {
@@ -1621,7 +1635,8 @@ function openEditChartModal() {
   if (!tmeta) return;
   const cols = tmeta.column_meta || [];
   const numCols = cols.filter(c => c.is_numeric);
-  const cfg = state.chartConfig || { type: 'pie', aggregation: 'count', label_column: (cols.find(c => !c.is_numeric) || cols[0]).name, value_column: '*', extra_column: '', sort_by: 'value_desc', title: '' };
+  const defaultCat = cols.find(c => !c.is_numeric && !/^ID$/i.test(c.name) && !/_(ID|CODE|NO|NUM|NUMBER)$/i.test(c.name)) || cols.find(c => !c.is_numeric) || cols[0];
+  const cfg = state.chartConfig || { type: 'pie', aggregation: 'count', label_column: defaultCat.name, value_column: '*', extra_column: '', sort_by: 'value_desc', title: '' };
 
   document.getElementById('ec-type').value = cfg.type || 'pie';
   document.getElementById('ec-agg').value = cfg.aggregation || 'count';
