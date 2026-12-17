@@ -645,23 +645,126 @@ def _strip_think(text: str) -> str:
     return cleaned.lstrip()
 
 
+def _repair_json_text(raw: str) -> str:
+    """Best-effort deterministic repair for common LLM JSON syntax slips."""
+    s = (raw or "").strip()
+    if not s:
+        return s
+
+    # 1. Remove trailing commas before } or ]
+    s = re.sub(r",\s*([}\]])", r"\1", s)
+
+    # 2. Insert missing commas between adjacent JSON members/elements separated by newline
+    s = re.sub(r'([}\]"0-9]|true|false|null)[ \t]*\r?\n([ \t]*["{\[])', r'\1,\n\2', s)
+    # Also fix adjacent objects/arrays without a comma on the same line: }{ or ][
+    s = re.sub(r"(\})\s*(\{)", r"\1, \2", s)
+    s = re.sub(r"(\])\s*(\[)", r"\1, \2", s)
+
+    # 3. Walk string to escape raw control chars & obvious interior double-quotes,
+    #    and track open containers so truncated JSON can be cleanly closed.
+    out = []
+    stack = []
+    in_str = False
+    escaped = False
+    n = len(s)
+    i = 0
+    while i < n:
+        ch = s[i]
+        if in_str:
+            if escaped:
+                out.append(ch)
+                escaped = False
+            elif ch == "\\":
+                out.append(ch)
+                escaped = True
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ch == '"':
+                # Look ahead past spaces/tabs to see if this quote closes the string
+                j = i + 1
+                while j < n and s[j] in " \t\r\n":
+                    j += 1
+                nxt = s[j] if j < n else ""
+                if nxt in ("", ",", "}", "]", ":"):
+                    in_str = False
+                    out.append(ch)
+                else:
+                    # Unescaped interior quote inside a string literal
+                    out.append('\\"')
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+                out.append(ch)
+            elif ch in "{[":
+                stack.append("}" if ch == "{" else "]")
+                out.append(ch)
+            elif ch in "}]":
+                if stack and stack[-1] == ch:
+                    stack.pop()
+                out.append(ch)
+            else:
+                out.append(ch)
+        i += 1
+
+    if in_str:
+        out.append('"')
+    repaired = "".join(out).rstrip()
+    # Trim any dangling partial comma or colon before auto-closing
+    repaired = re.sub(r"[,:]\s*$", "", repaired)
+    while stack:
+        repaired += stack.pop()
+    # Final trailing-comma cleanup after auto-close
+    repaired = re.sub(r",\s*([}\]])", r"\1", repaired)
+    return repaired
+
+
 def _extract_json_object(text: str) -> dict:
     s = _strip_think(text or "").strip()
     s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
     s = re.sub(r"\s*```$", "", s).strip()
-    try:
-        obj = json.loads(s)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
+    candidates = [s]
     start = s.find("{")
     end = s.rfind("}")
     if start != -1 and end > start:
-        obj = json.loads(s[start : end + 1])
-        if isinstance(obj, dict):
-            return obj
-    raise ValueError("LLM did not return a valid JSON object.")
+        candidates.append(s[start : end + 1])
+    elif start != -1:
+        candidates.append(s[start:])
+
+    last_err = None
+    for cand in candidates:
+        if not cand:
+            continue
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except Exception as e:
+            last_err = e
+        try:
+            fixed = _repair_json_text(cand)
+            obj = json.loads(fixed)
+            if isinstance(obj, dict):
+                return obj
+        except Exception as e:
+            last_err = e
+
+    # Fallback: try raw_decode from the first '{' (handles trailing prose after valid JSON)
+    if start != -1:
+        for base in (s[start:], _repair_json_text(s[start:])):
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(base)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception as e:
+                last_err = e
+
+    raise ValueError(f"LLM did not return a valid JSON object ({last_err}).")
 
 
 def _is_readonly_select(sql: str) -> bool:
@@ -3143,6 +3246,7 @@ Important rules:
 6. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
 7. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
 8. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
+9. Output compact, strictly valid RFC-8259 JSON (no trailing commas, escape any inner quotes, no markdown fences).
 """
 
         if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
@@ -3170,10 +3274,33 @@ Important rules:
                 {"role": "user", "content": user_content},
             ],
             temperature=0.0,
-            max_tokens=640,
+            max_tokens=1200,
+            json_mode=True,
         )
 
-        plan = _extract_json_object(msg.get("content") or "")
+        raw_plan_txt = msg.get("content") or ""
+        try:
+            plan = _extract_json_object(raw_plan_txt)
+        except ValueError as parse_err:
+            # 1-shot JSON repair fallback if the model still produced unparseable output
+            repair_msg, repair_dt = self._call_llm(
+                [
+                    {
+                        "role": "system",
+                        "content": "Fix the malformed JSON below and return ONLY one compact, strictly valid JSON object with the exact same intent. No markdown or commentary.",
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Parse error: {parse_err}\nMalformed output:\n{raw_plan_txt[:3000]}",
+                    },
+                ],
+                temperature=0.0,
+                max_tokens=1200,
+                json_mode=True,
+            )
+            llm_dt += repair_dt
+            plan = _extract_json_object(repair_msg.get("content") or "")
+            steps.append({"phase": "repair", "label": "Auto-repaired malformed LLM JSON plan", "latency_s": round(repair_dt, 2), "status": "ok"})
         col_lookup = {c["name"].lower(): c for c in table_meta["column_meta"]}
         action = str(plan.get("action") or "report_update").lower()
 
@@ -3446,7 +3573,14 @@ Important rules:
     # ------------------------------------------------------------------
     # LLM & RAG Helpers
     # ------------------------------------------------------------------
-    def _call_llm(self, messages: list[dict], tools: list[dict] | None = None, temperature: float = 0.1, max_tokens: int = 512) -> tuple[dict, float]:
+    def _call_llm(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 512,
+        json_mode: bool = False,
+    ) -> tuple[dict, float]:
         payload = {
             "model": self.model,
             "messages": messages,
@@ -3463,21 +3597,34 @@ Important rules:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
+        elif json_mode:
+            payload["response_format"] = {"type": "json_object"}
 
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self.backend == "vllm" and self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
-        req = urllib.request.Request(
-            f"{self.upstream_url}/v1/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        t0 = time.time()
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        dt = time.time() - t0
+        def _do_req(body_dict: dict) -> tuple[dict, float]:
+            req = urllib.request.Request(
+                f"{self.upstream_url}/v1/chat/completions",
+                data=json.dumps(body_dict).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            t0 = time.time()
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data, time.time() - t0
+
+        try:
+            data, dt = _do_req(payload)
+        except urllib.error.HTTPError as e:
+            if json_mode and e.code in (400, 422) and "response_format" in payload:
+                fallback_payload = dict(payload)
+                fallback_payload.pop("response_format", None)
+                data, dt = _do_req(fallback_payload)
+            else:
+                raise
         msg = data["choices"][0]["message"]
         if self.thinking_mode == "off" and isinstance(msg.get("content"), str):
             msg["content"] = _strip_think(msg["content"])
