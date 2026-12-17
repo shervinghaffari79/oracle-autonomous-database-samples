@@ -74,7 +74,7 @@ elif [[ -z "${API_KEY}" ]]; then
 fi
 
 echo "[deploy] Ensuring Colab session '${SESSION}' is ready (GPU=${GPU}, backend=${BACKEND}, auth=${AUTH_MODE})..."
-if "${COLAB_BIN}" --auth "${AUTH_MODE}" status -s "${SESSION}" >/dev/null 2>&1; then
+if "${COLAB_BIN}" --auth "${AUTH_MODE}" status 2>/dev/null | grep -Fq "${SESSION}"; then
   echo "[deploy] Reusing existing active session '${SESSION}'."
 else
   "${COLAB_BIN}" --auth "${AUTH_MODE}" new -s "${SESSION}" --gpu "${GPU}"
@@ -106,26 +106,17 @@ for html_doc in "${SCRIPT_DIR}"/../sql/support-site/*.html; do
 done
 
 echo "[deploy] Running server_setup.sh on Colab ${GPU} runtime (streaming output)..."
+ENV_B64="$(
+  BACKEND="${BACKEND}" API_KEY="${API_KEY}" NO_AUTH="${NO_AUTH}" \
+  THINKING_MODE="${THINKING_MODE}" TLS_MODE="${TLS_MODE}" \
+  QWEN4_QUANT="${QWEN4_QUANT}" MODEL="${MODEL}" MODEL_PATH="${MODEL_PATH}" \
+  MODEL_DIR="${MODEL_DIR}" MODEL_URL="${MODEL_URL}" HF_REPO="${HF_REPO}" \
+  python3 -c 'import base64, json, os; keys=("BACKEND","API_KEY","NO_AUTH","THINKING_MODE","TLS_MODE","QWEN4_QUANT","MODEL","MODEL_PATH","MODEL_DIR","MODEL_URL","HF_REPO"); d={k: os.environ.get(k, "") for k in keys if os.environ.get(k, "") != "" or k in ("BACKEND","API_KEY","NO_AUTH","THINKING_MODE","TLS_MODE")}; print(base64.b64encode(json.dumps(d).encode()).decode())'
+)"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" exec -s "${SESSION}" --timeout 900 <<PY
-import os, subprocess
+import base64, json, os, select, subprocess
 env = os.environ.copy()
-env["BACKEND"] = ${BACKEND@Q}
-env["API_KEY"] = ${API_KEY@Q}
-env["NO_AUTH"] = ${NO_AUTH@Q}
-env["THINKING_MODE"] = ${THINKING_MODE@Q}
-env["TLS_MODE"] = ${TLS_MODE@Q}
-if ${QWEN4_QUANT@Q}:
-    env["QWEN4_QUANT"] = ${QWEN4_QUANT@Q}
-if ${MODEL@Q}:
-    env["MODEL"] = ${MODEL@Q}
-if ${MODEL_PATH@Q}:
-    env["MODEL_PATH"] = ${MODEL_PATH@Q}
-if ${MODEL_DIR@Q}:
-    env["MODEL_DIR"] = ${MODEL_DIR@Q}
-if ${MODEL_URL@Q}:
-    env["MODEL_URL"] = ${MODEL_URL@Q}
-if ${HF_REPO@Q}:
-    env["HF_REPO"] = ${HF_REPO@Q}
+env.update(json.loads(base64.b64decode("${ENV_B64}").decode()))
 subprocess.run(["chmod", "+x", "/content/local-llm/server_setup.sh"], check=True)
 proc = subprocess.Popen(
     ["bash", "/content/local-llm/server_setup.sh"],
@@ -135,8 +126,17 @@ proc = subprocess.Popen(
     text=True,
     bufsize=1,
 )
-for line in proc.stdout:
-    print(line, end="", flush=True)
+while True:
+    ready, _, _ = select.select([proc.stdout], [], [], 12.0)
+    if ready:
+        line = proc.stdout.readline()
+        if not line:
+            break
+        print(line, end="", flush=True)
+    else:
+        if proc.poll() is not None:
+            break
+        print("[deploy] ...still working...", flush=True)
 rc = proc.wait()
 if rc != 0:
     raise SystemExit(rc)

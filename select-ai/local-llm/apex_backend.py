@@ -2449,6 +2449,147 @@ class ApexSelectAIBackend:
             "options": options,
         }
 
+    def _enrich_llm_chart_clarification(
+        self,
+        *,
+        prompt: str,
+        plan: dict,
+        clar_obj: dict,
+        table_meta: dict,
+        final_filters: list[dict],
+        lang: str,
+    ) -> None:
+        """
+        When the LLM natively returns action='clarify' for a chart command, infer the
+        pending chart template and attach deterministic `resolved_plan` payloads to
+        categorical options so clicking any option (or typing a short column name)
+        resolves instantaneously with zero extra LLM round-trip.
+        """
+        cols = table_meta.get("column_meta") or []
+        col_lookup = {c["name"].lower(): c for c in cols}
+        plan_chart = plan.get("chart_config") if isinstance(plan.get("chart_config"), dict) else {}
+
+        np = _norm_text(prompt)
+        pl = prompt.lower()
+        ctype = ""
+        if plan_chart.get("type"):
+            ctype = _normalize_chart_type(plan_chart.get("type"))
+        elif any(k in np for k in ("نمودار", "chart", "pie", "bar", "line", "doughnut", "donut", "radar", "polar")):
+            if any(k in np for k in ("دایره", "pie")):
+                ctype = "pie"
+            elif any(k in np for k in ("دونات", "doughnut", "donut")):
+                ctype = "doughnut"
+            elif any(k in np for k in ("افقی", "horizontal")):
+                ctype = "horizontalBar"
+            elif any(k in np for k in ("خطی", "line")):
+                ctype = "line"
+            elif any(k in np for k in ("قطبی", "polar")):
+                ctype = "polarArea"
+            elif any(k in np for k in ("رادار", "radar")):
+                ctype = "radar"
+            elif any(k in np for k in ("میله", "bar")):
+                ctype = "bar"
+            else:
+                ctype = "bar"
+        if not ctype or ctype in ("scatter", "bubble"):
+            return
+
+        # Infer optional extra_column (e.g. "شماره صفحه را هم نمایش بده" -> PAGE_NUMBER)
+        extra_col = str(plan_chart.get("extra_column") or "").strip()
+        if extra_col and extra_col.lower() not in col_lookup:
+            extra_col = ""
+        if not extra_col:
+            extra_cues = ("را هم", "هم نمایش", "هم نشان", "با نمایش", "also show", "along with", "and show")
+            if any(cue in np for cue in extra_cues):
+                for c in cols:
+                    if _prompt_mentions_column(prompt, c) and (_is_identifier_column(c) or c["is_numeric"]):
+                        if not any(f.get("column", "").upper() == c["name"].upper() for f in final_filters):
+                            extra_col = c["name"]
+                            break
+
+        # Infer metric (aggregation + value_column)
+        agg = str(plan_chart.get("aggregation") or "").lower()
+        val_req = str(plan_chart.get("value_column") or "").strip()
+        val_meta = col_lookup.get(val_req.lower()) if val_req and val_req != "*" else None
+        if agg not in SUPPORTED_AGGREGATIONS:
+            agg = ""
+        if not agg:
+            filtered_num_cols = {f.get("column", "").upper() for f in final_filters if f.get("enabled", True)}
+            want_sum = any(k in np for k in ("مجموع", "جمع", "sum", "total"))
+            want_avg = any(k in np for k in ("میانگین", "متوسط", "avg", "average"))
+            if want_sum or want_avg:
+                mentioned_nums = [
+                    c for c in cols
+                    if c["is_numeric"] and not _is_identifier_column(c) and _prompt_mentions_column(prompt, c)
+                ]
+                non_filter_nums = [c for c in mentioned_nums if c["name"].upper() not in filtered_num_cols]
+                chosen_num = (non_filter_nums or mentioned_nums or [None])[0]
+                if chosen_num:
+                    agg = "avg" if want_avg else "sum"
+                    val_meta = chosen_num
+            if not agg:
+                agg = "count"
+                val_meta = None
+        if agg != "count" and not val_meta:
+            agg = "count"
+        val_col = val_meta["name"] if val_meta else "*"
+
+        pending_chart = {
+            "enabled": True,
+            "type": ctype,
+            "value_column": val_col,
+            "aggregation": agg,
+            "extra_column": extra_col,
+            "sort_by": str(plan_chart.get("sort_by") or "value_desc"),
+        }
+        clar_obj["kind"] = "chart_grouping"
+        clar_obj["pending_chart"] = pending_chart
+
+        ctype_fa = CHART_TYPE_LABELS_FA.get(ctype, "نمودار")
+        ctype_en = CHART_TYPE_LABELS_EN.get(ctype, "chart")
+        metric_fa = _format_metric_label(agg, val_meta, "fa")
+        metric_en = _format_metric_label(agg, val_meta, "en")
+
+        for opt in clar_obj.get("options") or []:
+            if not isinstance(opt, dict) or opt.get("resolved_plan"):
+                continue
+            lbl_txt = str(opt.get("label") or "")
+            opt_prompt = str(opt.get("prompt") or "")
+            matched = [c for c in cols if _prompt_mentions_column(lbl_txt, c)]
+            if len(matched) != 1 or matched[0]["is_numeric"]:
+                continue
+            lbl_meta = matched[0]
+            opt_extra = extra_col
+            if not opt_extra and opt_prompt:
+                for c in cols:
+                    if c["name"] != lbl_meta["name"] and _prompt_mentions_column(opt_prompt, c) and (_is_identifier_column(c) or c["is_numeric"]):
+                        opt_extra = c["name"]
+                        break
+            opt_chart = {
+                "enabled": True,
+                "type": ctype,
+                "label_column": lbl_meta["name"],
+                "value_column": val_col,
+                "aggregation": agg,
+                "extra_column": opt_extra,
+                "sort_by": pending_chart["sort_by"],
+                "title": (
+                    f"{metric_fa} بر اساس {lbl_meta['label_fa']}"
+                    if lang == "fa"
+                    else f"{metric_en} by {lbl_meta['label_en']}"
+                ),
+            }
+            opt["resolved_plan"] = {
+                "view": "chart",
+                "filters_action": "keep",
+                "chart_config": opt_chart,
+                "answer": (
+                    f"{ctype_fa} بر اساس {lbl_meta['label_fa']} و {metric_fa} نمایش داده می‌شود."
+                    if lang == "fa"
+                    else f"Showing {ctype_en} of {metric_en} grouped by {lbl_meta['label_en']}."
+                ),
+            }
+
     def _try_freeform_chart_clarification(
         self,
         prompt: str,
@@ -3339,16 +3480,14 @@ Important rules:
                     "reason": str(raw_clar.get("reason") or "").strip(),
                     "options": opts,
                 }
-                if isinstance(plan.get("chart_config"), dict) and plan["chart_config"].get("type"):
-                    clar_obj["kind"] = "chart_grouping"
-                    clar_obj["pending_chart"] = {
-                        "enabled": True,
-                        "type": _normalize_chart_type(plan["chart_config"].get("type")),
-                        "value_column": str(plan["chart_config"].get("value_column") or "*"),
-                        "aggregation": str(plan["chart_config"].get("aggregation") or "count").lower(),
-                        "extra_column": str(plan["chart_config"].get("extra_column") or ""),
-                        "sort_by": str(plan["chart_config"].get("sort_by") or "value_desc"),
-                    }
+                self._enrich_llm_chart_clarification(
+                    prompt=prompt,
+                    plan=plan,
+                    clar_obj=clar_obj,
+                    table_meta=table_meta,
+                    final_filters=final_filters,
+                    lang=lang,
+                )
                 if filters_changed:
                     steps.append(
                         {

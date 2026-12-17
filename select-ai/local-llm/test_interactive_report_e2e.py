@@ -111,6 +111,7 @@ def main():
     )
 
     # 1c. Screenshot 3 Persian AI follow-up: Pie chart + also show page number (preserving active filter!)
+    # If the model asks which column to group the pie chart by, verify clarification + instant resolution!
     _, ai2, dt2 = api_call(
         base,
         "/api/ui/report/ai_search",
@@ -124,14 +125,37 @@ def main():
             "chart_config": ai1.get("chart_config"),
         },
     )
-    has_extra = bool(ai2.get("chart") and (ai2["chart"].get("extra_column") or "PAGE_NUMBER" in str(ai2.get("chart_sql"))))
+    if ai2.get("needs_clarification") and (ai2.get("clarification") or {}).get("options"):
+        opt0 = ai2["clarification"]["options"][0]
+        check(
+            "Persian AI follow-up -> asks chart grouping clarification (11 rows kept)",
+            ai2["total_rows"] == 11 and len(ai2["filters"]) >= 1 and len(ai2["clarification"]["options"]) >= 2,
+            f"q='{ai2.get('ai_answer')}', opts={[o.get('label') for o in ai2['clarification']['options']]}, llm={ai2.get('llm_latency_s')}s",
+        )
+        _, ai2, dt2 = api_call(
+            base,
+            "/api/ui/report/ai_search",
+            key,
+            {
+                "table": "SYSTEM_PAGES",
+                "lang": "fa",
+                "prompt": opt0.get("prompt") or opt0.get("label"),
+                "view": ai2["view"],
+                "filters": ai2["filters"],
+                "clarification_context": ai2["clarification"],
+                "force_execute": True,
+                "resolved_plan": opt0.get("resolved_plan"),
+            },
+        )
+    ch2 = ai2.get("chart") or {}
+    has_extra = bool(ch2 and (ch2.get("extra_column") or "PAGE_NUMBER" in str(ai2.get("chart_sql"))))
     check(
         "Persian AI follow-up -> Pie chart + PAGE_NUMBER (filter kept)",
         ai2["view"] == "chart"
         and ai2["total_rows"] == 11
-        and ai2.get("chart", {}).get("type") == "pie"
+        and ch2.get("type") == "pie"
         and has_extra,
-        f"type={ai2.get('chart', {}).get('type')}, rows={ai2['total_rows']}, extra_col={ai2.get('chart', {}).get('extra_column')}, extra_vals={ai2.get('chart', {}).get('extra_values')}, llm={ai2.get('llm_latency_s')}s",
+        f"type={ch2.get('type')}, rows={ai2['total_rows']}, extra_col={ch2.get('extra_column')}, extra_vals={ch2.get('extra_values')}, llm={ai2.get('llm_latency_s')}s",
     )
 
     # 1d. Screenshot 1 Persian AI follow-up: "نمودار میله ای هم" (switch to bar chart preserving filters & config)
