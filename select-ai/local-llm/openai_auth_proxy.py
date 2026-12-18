@@ -129,7 +129,8 @@ def _clean_chat_response(body: bytes) -> bytes:
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows, SO_REUSEADDR permits silent duplicate port binds; disable it on NT.
+    allow_reuse_address = os.name != "nt"
 
 
 class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
