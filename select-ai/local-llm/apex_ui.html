@@ -339,7 +339,7 @@
     border-radius: 4px; background: #E2E8F0; color: #334155; min-width: 58px; text-align: center;
   }
   .trace-phase.sql, .trace-phase.repair { background: #DBEAFE; color: #1D4ED8; }
-  .trace-phase.ambiguity { background: #FEF3C7; color: #B45309; }
+  .trace-phase.ambiguity, .trace-phase.assess { background: #FEF3C7; color: #B45309; }
   .trace-phase.tool, .trace-phase.rag { background: #EDE9FE; color: #6D28D9; }
   .trace-phase.chart { background: #DCFCE7; color: #15803D; }
 
@@ -2128,13 +2128,15 @@ function pickChatClarification(msgIdx, optIdx) {
   const m = state.chatMessages[msgIdx];
   if (!m || !m.clarification || !m.clarification.options || !m.clarification.options[optIdx]) return;
   const opt = m.clarification.options[optIdx];
-  submitChatPrompt(opt.prompt || opt.label);
+  submitChatPrompt(opt.prompt || opt.label, { clarificationContext: m.clarification, forceExecute: true });
 }
 
-async function submitChatPrompt(promptTxt) {
+async function submitChatPrompt(promptTxt, opts = {}) {
   const txt = (promptTxt || '').trim();
   const mode = document.getElementById('chat-mode-sel').value;
   if (!txt || state.chatBusy) return;
+  const prevAi = [...state.chatMessages].reverse().find(m => m.role === 'assistant' && !m.loading);
+  const clarCtx = opts.clarificationContext || (prevAi && prevAi.clarification) || null;
   const history = state.chatMessages
     .filter(m => !m.loading && m.content)
     .slice(-6)
@@ -2146,7 +2148,14 @@ async function submitChatPrompt(promptTxt) {
   try {
     const res = await apiFetch('/api/ui/chat', {
       method: 'POST',
-      body: JSON.stringify({ mode, prompt: txt, lang: state.lang, history })
+      body: JSON.stringify({
+        mode,
+        prompt: txt,
+        lang: state.lang,
+        history,
+        clarification_context: clarCtx,
+        force_execute: !!opts.forceExecute,
+      })
     });
     state.chatMessages[state.chatMessages.length - 1] = {
       role: 'assistant',

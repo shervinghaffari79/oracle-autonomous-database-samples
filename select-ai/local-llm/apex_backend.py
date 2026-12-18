@@ -1936,6 +1936,303 @@ class ApexSelectAIBackend:
             "latency_s": round(time.time() - t0, 3),
         }
 
+    def _profile_table_columns(self, table_meta: dict, is_oracle: bool) -> dict:
+        """
+        Compute a compact, schema-agnostic statistical profile for any SQLite or Oracle table:
+        total_rows, per-column distinct_count, statistical role (unique_key | constant |
+        category | measure | date | text), numeric/date min/max/avg, and category samples.
+        Zero hardcoded table/column names — generalizes to any database schema.
+        """
+        tname = table_meta["name"]
+        tref = self._quote_table(tname)
+        cols = (table_meta.get("column_meta") or [])[:16]
+
+        total_rows = 0
+        try:
+            cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {tref}", max_rows=1)
+            total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows and cnt_rows[0].get("CNT") is not None else 0
+        except Exception:
+            total_rows = 0
+
+        # Batch aggregate query for distinct counts and min/max/avg across columns
+        stats: dict[str, dict] = {c["name"]: {} for c in cols}
+        if cols and total_rows > 0:
+            exprs = []
+            for i, c in enumerate(cols):
+                cn = c["name"]
+                exprs.append(f'COUNT(DISTINCT "{cn}") AS "D_{i}"')
+                if c["is_numeric"]:
+                    exprs.append(f'MIN("{cn}") AS "MN_{i}"')
+                    exprs.append(f'MAX("{cn}") AS "MX_{i}"')
+                    exprs.append(f'AVG("{cn}") AS "AV_{i}"')
+                elif _is_date_column(c):
+                    exprs.append(f'MIN("{cn}") AS "MN_{i}"')
+                    exprs.append(f'MAX("{cn}") AS "MX_{i}"')
+            try:
+                agg_rows = self._run_select(f"SELECT {', '.join(exprs)} FROM {tref}", max_rows=1)
+                if agg_rows:
+                    r0 = agg_rows[0]
+                    for i, c in enumerate(cols):
+                        st = stats[c["name"]]
+                        if r0.get(f"D_{i}") is not None:
+                            st["distinct_count"] = int(r0[f"D_{i}"])
+                        if f"MN_{i}" in r0 and r0.get(f"MN_{i}") is not None:
+                            st["min"] = r0[f"MN_{i}"]
+                        if f"MX_{i}" in r0 and r0.get(f"MX_{i}") is not None:
+                            st["max"] = r0[f"MX_{i}"]
+                        if f"AV_{i}" in r0 and r0.get(f"AV_{i}") is not None:
+                            try:
+                                st["avg"] = round(float(r0[f"AV_{i}"]), 2)
+                            except Exception:
+                                pass
+            except Exception:
+                # Fallback per-column (handles Oracle LOB/CLOB columns that reject DISTINCT)
+                for c in cols:
+                    cn = c["name"]
+                    try:
+                        r = self._run_select(f'SELECT COUNT(DISTINCT "{cn}") AS D FROM {tref}', max_rows=1)
+                        if r and r[0].get("D") is not None:
+                            stats[cn]["distinct_count"] = int(r[0]["D"])
+                    except Exception:
+                        pass
+
+        lim = "FETCH FIRST 8 ROWS ONLY" if is_oracle else "LIMIT 8"
+        date_val_re = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2})?")
+        profiled_cols = []
+        for c in cols:
+            cn = c["name"]
+            st = stats.get(cn, {})
+            dcnt = st.get("distinct_count")
+            is_num = bool(c["is_numeric"])
+            is_date = _is_date_column(c)
+
+            # Sample values for non-numeric columns (only when low/moderate cardinality or date detection needed)
+            sample_vals = []
+            if not is_num and (dcnt is None or dcnt <= 25):
+                try:
+                    srows = self._run_select(
+                        f'SELECT DISTINCT "{cn}" AS V FROM {tref} WHERE "{cn}" IS NOT NULL {lim}',
+                        max_rows=8,
+                    )
+                    sample_vals = [r["V"] for r in srows if r.get("V") is not None and str(r.get("V")).strip() != ""]
+                except Exception:
+                    sample_vals = []
+            elif not is_num and dcnt is not None and dcnt > 25:
+                # Grab 2 sample values purely to check ISO date strings on text date columns
+                try:
+                    srows = self._run_select(
+                        f'SELECT "{cn}" AS V FROM {tref} WHERE "{cn}" IS NOT NULL {"FETCH FIRST 2 ROWS ONLY" if is_oracle else "LIMIT 2"}',
+                        max_rows=2,
+                    )
+                    probe_vals = [str(r["V"]).strip() for r in srows if r.get("V") is not None]
+                    if probe_vals and all(date_val_re.match(v) for v in probe_vals):
+                        is_date = True
+                except Exception:
+                    pass
+
+            if not is_date and sample_vals and all(date_val_re.match(str(v).strip()) for v in sample_vals[:3]):
+                is_date = True
+                if "min" not in st:
+                    try:
+                        mm = self._run_select(f'SELECT MIN("{cn}") AS MN, MAX("{cn}") AS MX FROM {tref}', max_rows=1)
+                        if mm:
+                            st["min"], st["max"] = mm[0].get("MN"), mm[0].get("MX")
+                    except Exception:
+                        pass
+
+            # Purely statistical role classification (zero hardcoded column names!)
+            if total_rows > 1 and dcnt is not None and dcnt <= 1:
+                role = "constant"
+            elif is_date:
+                role = "date"
+            elif is_num:
+                # Distinguish sequential surrogate integer keys (e.g. 1..N or 101..115) from real measures
+                mn, mx = st.get("min"), st.get("max")
+                is_seq_key = False
+                if (
+                    total_rows >= 3
+                    and dcnt == total_rows
+                    and isinstance(mn, (int, float))
+                    and isinstance(mx, (int, float))
+                    and float(mn).is_integer()
+                    and float(mx).is_integer()
+                    and int(mx) - int(mn) == total_rows - 1
+                ):
+                    is_seq_key = True
+                role = "unique_key" if is_seq_key else "measure"
+            else:
+                if total_rows >= 3 and dcnt is not None and dcnt == total_rows:
+                    role = "unique_key"
+                elif dcnt is not None and 1 < dcnt <= 25:
+                    role = "category"
+                else:
+                    role = "text"
+
+            entry = {
+                "name": cn,
+                "label_en": c["label_en"],
+                "label_fa": c["label_fa"],
+                "type": c["type"],
+                "is_numeric": is_num,
+                "role": role,
+            }
+            if dcnt is not None:
+                entry["distinct_count"] = dcnt
+            if role in ("measure", "date"):
+                if "min" in st:
+                    entry["min"] = st["min"]
+                if "max" in st:
+                    entry["max"] = st["max"]
+                if "avg" in st:
+                    entry["avg"] = st["avg"]
+            if sample_vals and role in ("category", "constant", "text"):
+                entry["sample_values"] = sample_vals[:8]
+            profiled_cols.append(entry)
+
+        return {"table": tname, "total_rows": total_rows, "columns": profiled_cols}
+
+    def _compact_db_profiles(self, valid_tables: list[str], is_oracle: bool) -> list[dict]:
+        """Compact multi-table statistical summary for generalizable chat/SQL grounding."""
+        profiles = []
+        for tname in valid_tables[:6]:
+            try:
+                tm = self._resolve_table(tname)
+                prof = self._profile_table_columns(tm, is_oracle)
+                compact_cols = []
+                for c in prof["columns"][:12]:
+                    item = {"name": c["name"], "role": c["role"]}
+                    if c.get("label_fa") and c["label_fa"] != c["label_en"]:
+                        item["label_fa"] = c["label_fa"]
+                    if "distinct_count" in c:
+                        item["distinct"] = c["distinct_count"]
+                    if "min" in c and "max" in c:
+                        item["range"] = [c["min"], c["max"]]
+                    if "sample_values" in c:
+                        item["samples"] = c["sample_values"][:5]
+                    compact_cols.append(item)
+                profiles.append({"table": tname, "rows": prof["total_rows"], "columns": compact_cols})
+            except Exception:
+                continue
+        return profiles
+
+    def _sanitize_option_plan(self, raw_plan, table_meta: dict, lang: str) -> dict | None:
+        """
+        Validate any LLM-generated structured option plan (filters, thresholds, date ranges,
+        sorting, or chart config) against the active table's real columns so clicking a
+        clarification chip executes deterministically in ~0.01s with 0 extra LLM calls.
+        """
+        if not isinstance(raw_plan, dict) or not raw_plan:
+            return None
+        col_lookup = {c["name"].lower(): c for c in (table_meta.get("column_meta") or [])}
+        out = {}
+        has_effect = False
+
+        f_action = str(raw_plan.get("filters_action") or "keep").lower()
+        if f_action not in ("keep", "replace", "add", "clear"):
+            f_action = "keep"
+        out["filters_action"] = f_action
+        if f_action == "clear":
+            has_effect = True
+
+        cleaned_filters = self._clean_plan_filters(raw_plan.get("filters"), col_lookup, lang)
+        if cleaned_filters:
+            out["filters"] = cleaned_filters
+            if f_action == "keep":
+                out["filters_action"] = "add"
+            has_effect = True
+
+        sort_by = str(raw_plan.get("sort_by") or "").strip()
+        if sort_by and sort_by.lower() in col_lookup:
+            out["sort_by"] = col_lookup[sort_by.lower()]["name"]
+            out["sort_dir"] = "desc" if str(raw_plan.get("sort_dir") or "asc").lower() == "desc" else "asc"
+            has_effect = True
+
+        raw_chart = raw_plan.get("chart_config")
+        if isinstance(raw_chart, dict) and raw_chart:
+            ctype = _normalize_chart_type(raw_chart.get("type") or "bar")
+            lbl_raw = str(raw_chart.get("label_column") or "").strip()
+            lbl_meta = col_lookup.get(lbl_raw.lower()) if lbl_raw else None
+            if lbl_meta or ctype in ("scatter", "bubble"):
+                agg = str(raw_chart.get("aggregation") or "count").lower()
+                if agg not in SUPPORTED_AGGREGATIONS:
+                    agg = "count"
+                val_raw = str(raw_chart.get("value_column") or "*").strip()
+                val_meta = col_lookup.get(val_raw.lower()) if val_raw and val_raw != "*" else None
+                if agg != "count" and not val_meta:
+                    agg = "count"
+                extra_raw = str(raw_chart.get("extra_column") or "").strip()
+                extra_meta = col_lookup.get(extra_raw.lower()) if extra_raw else None
+                out["chart_config"] = {
+                    "enabled": True,
+                    "type": ctype,
+                    "label_column": lbl_meta["name"] if lbl_meta else "",
+                    "value_column": val_meta["name"] if val_meta else "*",
+                    "aggregation": agg,
+                    "extra_column": extra_meta["name"] if extra_meta else "",
+                    "sort_by": str(raw_chart.get("sort_by") or "value_desc"),
+                    "title": str(raw_chart.get("title") or "").strip(),
+                }
+                for xy_key in ("x_column", "y_column", "r_column"):
+                    xy_raw = str(raw_chart.get(xy_key) or "").strip()
+                    if xy_raw and xy_raw.lower() in col_lookup:
+                        out["chart_config"][xy_key] = col_lookup[xy_raw.lower()]["name"]
+                out["view"] = "chart"
+                has_effect = True
+
+        if "view" not in out:
+            req_view = str(raw_plan.get("view") or "report").lower()
+            out["view"] = "chart" if (req_view == "chart" and out.get("chart_config")) else "report"
+
+        if raw_plan.get("answer"):
+            out["answer"] = str(raw_plan["answer"]).strip()
+
+        return out if has_effect else None
+
+    def _formulate_clarification_from_gaps(
+        self,
+        *,
+        prompt: str,
+        missing_items: list,
+        table_profile: dict,
+        final_filters: list[dict],
+        lang: str,
+    ) -> tuple[dict | None, float]:
+        """
+        Targeted fallback when the model's `intent_analysis` identified missing/ambiguous
+        requirements (`requires_guessing=true` or low confidence) without populating
+        `clarification.options`. Generates a grounded question and 2-4 concrete clickable
+        options strictly from the table's live statistical profile.
+        """
+        sys_p = (
+            "You formulate concise, data-grounded clarifying questions for an interactive database report.\n"
+            f"Reply in {'Persian' if lang == 'fa' else 'English'}. Return ONLY compact valid JSON:\n"
+            '{"question":"<1 concise question>","reason":"<brief reason>","options":['
+            '{"label":"<short chip label>","prompt":"<complete unambiguous command>",'
+            '"plan":{"view":"report"|"chart","filters_action":"keep"|"replace"|"add","filters":[],'
+            '"sort_by":"","sort_dir":"desc","chart_config":null}}]}\n'
+            "Provide 2 to 4 concrete options grounded ONLY in the real columns, min/max/avg, and sample_values provided."
+        )
+        usr_p = json.dumps(
+            {
+                "user_command": prompt,
+                "identified_ambiguities": missing_items,
+                "already_applied_filters": [f.get("label") for f in final_filters if f.get("enabled", True)],
+                "table_profile": table_profile,
+            },
+            ensure_ascii=False,
+        )
+        try:
+            msg, dt = self._call_llm(
+                [{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                temperature=0.0,
+                max_tokens=900,
+                json_mode=True,
+            )
+            obj = _extract_json_object(msg.get("content") or "")
+            return obj, dt
+        except Exception:
+            return None, 0.0
+
     def _sample_column_values(self, table_meta: dict, is_oracle: bool) -> dict[str, list]:
         samples = {}
         tref = self._quote_table(table_meta["name"])
@@ -2083,11 +2380,12 @@ class ApexSelectAIBackend:
         except Exception:
             return {}
 
-    def _validate_chart_plan_ambiguity(
+    def _check_statistical_chart_degeneracy(
         self,
         *,
         prompt: str,
         table_meta: dict,
+        table_profile: dict,
         cur_filters: list[dict],
         final_filters: list[dict],
         merged_chart: dict,
@@ -2099,10 +2397,16 @@ class ApexSelectAIBackend:
         lang: str,
     ) -> dict | None:
         """
-        Post-plan deterministic guard preventing the LLM from silently defaulting a chart's
-        grouping dimension (`label_column`) to an unmentioned identifier (e.g. ORDER_CODE /
-        شماره سفارش), an equality-filtered constant column, or an arbitrary unmentioned category
-        when multiple valid categorical dimensions exist.
+        Purely statistical, schema-agnostic post-plan check for degenerate chart groupings.
+        Uses ZERO hardcoded column names or keyword lists: inspects only real data cardinality
+        and statistical roles (`unique_key`, `constant`, `category`, `date`) on the active table
+        and filtered subset.
+        Triggers only when the planned chart's `label_column` is:
+          1. Missing/empty,
+          2. Collapsed to a single constant value (`distinct <= 1`) on >1 filtered rows, OR
+          3. A statistically 1-to-1 `unique_key` (`distinct_total == total_rows`) not explicitly
+             referenced by the user, while non-filtered `category` columns with >1 distinct
+             values exist on the filtered rows.
         """
         if filtered_rows_count <= 0:
             return None
@@ -2111,12 +2415,13 @@ class ApexSelectAIBackend:
         if not cols:
             return None
         col_lookup = {c["name"].lower(): c for c in cols}
+        role_by_col = {c["name"]: c.get("role", "text") for c in (table_profile.get("columns") or [])}
 
         ctype = _normalize_chart_type(merged_chart.get("type") or "bar")
         if ctype in ("scatter", "bubble"):
             return None
 
-        # Preserve chart-type switches on an already active chart (e.g. "نمودار میله ای هم" / "switch to doughnut")
+        # Preserve chart-type switches on an already-active chart with unchanged filters
         prev_lbl = str(cur_chart_cfg.get("label_column") or "").strip().lower()
         new_lbl = str(merged_chart.get("label_column") or "").strip().lower()
         cur_sig = [(f.get("column"), f.get("op"), str(f.get("value"))) for f in cur_filters if f.get("enabled", True)]
@@ -2128,71 +2433,30 @@ class ApexSelectAIBackend:
         lbl_req = str(merged_chart.get("label_column") or "").strip()
         lbl_meta = col_lookup.get(lbl_req.lower()) if lbl_req else None
 
-        active_filters = [f for f in final_filters if f.get("enabled", True)]
-        eq_filtered_cols = {f["column"].upper() for f in active_filters if f.get("op") in ("eq", "is_null")}
-        all_filtered_cols = {f["column"].upper() for f in active_filters}
-        cur_filtered_cols = {f["column"].upper() for f in cur_filters if f.get("enabled", True)}
+        non_num_cols = [c for c in cols if not c["is_numeric"]]
+        cards = self._filtered_column_cardinalities(table_meta, where_sql, params, non_num_cols[:12], is_oracle)
 
-        np = _norm_text(prompt)
-        pl = prompt.lower()
-        has_grouping_phrase = bool(
-            re.search(r"\b(by|per|grouped\s+by|group\s+by|across|for\s+each|broken\s+down\s+by)\b", pl)
-            or any(
-                k in np
-                for k in (
-                    "بر اساس",
-                    "به تفکیک",
-                    "برحسب",
-                    "بر حسب",
-                    "گروه بندی",
-                    "دسته بندی",
-                    "به ازای هر",
-                    "تفکیک",
-                )
-            )
-        )
-
-        text_cols = [c for c in cols if not c["is_numeric"]]
-        cards = self._filtered_column_cardinalities(table_meta, where_sql, params, text_cols[:12], is_oracle)
-
-        # If user explicitly named the chosen label_column (and it isn't solely a filter column
-        # collapsed to a single constant value without an explicit grouping phrase), honor it.
-        lbl_mentioned = bool(lbl_meta and _prompt_mentions_column(prompt, lbl_meta))
-        if lbl_mentioned:
-            lbl_up = lbl_meta["name"].upper()
-            collapsed_filter_col = (
-                lbl_up in eq_filtered_cols
-                or (
-                    lbl_up in all_filtered_cols
-                    and filtered_rows_count > 1
-                    and cards.get(lbl_meta["name"], 2) <= 1
-                )
-            )
-            if not (collapsed_filter_col and not has_grouping_phrase):
-                return None
-
-        # Build ranked eligible categorical grouping candidates from the filtered subset
+        # Build eligible grouping dimensions strictly from statistical roles & filtered cardinality
         cat_candidates = []
         date_candidates = []
         fallback_cats = []
-        for c in text_cols:
-            if _is_identifier_column(c):
+        active_filters = [f for f in final_filters if f.get("enabled", True)]
+        eq_filtered_cols = {f["column"].upper() for f in active_filters if f.get("op") in ("eq", "is_null")}
+        for c in non_num_cols:
+            cn = c["name"]
+            role = role_by_col.get(cn, "text")
+            if role in ("unique_key", "constant") or cn.upper() in eq_filtered_cols:
                 continue
-            cname_up = c["name"].upper()
-            if cname_up in eq_filtered_cols:
-                continue
-            distinct_cnt = cards.get(c["name"])
-            if not _is_date_column(c):
+            dcnt = cards.get(cn)
+            if role == "category":
                 fallback_cats.append(c)
-            if filtered_rows_count > 1 and distinct_cnt is not None and distinct_cnt <= 1:
+            if filtered_rows_count > 1 and dcnt is not None and dcnt <= 1:
                 continue
-            if _is_date_column(c):
+            if role == "date":
                 date_candidates.append(c)
-            else:
+            elif role == "category":
                 cat_candidates.append(c)
 
-        # Prefer clean lower-cardinality grouping dimensions (e.g. REGION / CATEGORY / MACHINE_TYPE)
-        # over near-unique high-cardinality text columns (e.g. COMPANY_NAME / FULL_NAME)
         if filtered_rows_count > 2 and cards:
             cat_candidates.sort(
                 key=lambda c: (
@@ -2201,50 +2465,36 @@ class ApexSelectAIBackend:
                 )
             )
 
-        ordered_candidates = (
-            (date_candidates + cat_candidates) if ctype == "line" else (cat_candidates + date_candidates)
-        )
+        ordered_candidates = (date_candidates + cat_candidates) if ctype == "line" else (cat_candidates + date_candidates)
         if not ordered_candidates and not fallback_cats:
             return None
 
-        extra_requested = bool(str(merged_chart.get("extra_column") or "").strip())
-
-        # Evaluate deterministic chart-grouping ambiguity triggers
         missing_label = lbl_meta is None
-        unmentioned_id = bool(lbl_meta and _is_identifier_column(lbl_meta))
-        constant_or_eq_filtered = bool(
+        collapsed_constant = bool(
             lbl_meta
+            and filtered_rows_count > 1
             and (
                 lbl_meta["name"].upper() in eq_filtered_cols
-                or (filtered_rows_count > 1 and cards.get(lbl_meta["name"], 2) <= 1)
+                or (lbl_meta["name"] in cards and cards[lbl_meta["name"]] <= 1)
             )
         )
-        high_card_1to1 = bool(
+        unmentioned_unique_key = bool(
             lbl_meta
-            and filtered_rows_count >= 4
-            and cards.get(lbl_meta["name"], 0) == filtered_rows_count
-            and not extra_requested
-            and any(1 < cards.get(c["name"], 0) < filtered_rows_count for c in cat_candidates)
+            and role_by_col.get(lbl_meta["name"]) == "unique_key"
+            and not _prompt_mentions_column(prompt, lbl_meta)
         )
-        ambiguous_multi_cat = bool(
-            not extra_requested
-            and not has_grouping_phrase
-            and len(ordered_candidates) >= 2
-            and not (lbl_meta and lbl_meta["name"].upper() in cur_filtered_cols and not filters_changed)
-        )
-
-        if not (missing_label or unmentioned_id or constant_or_eq_filtered or high_card_1to1 or ambiguous_multi_cat):
+        if not (missing_label or collapsed_constant or unmentioned_unique_key):
             return None
 
-        # Resolve planned metric so suggestions preserve user's intended aggregation cleanly
-        num_cols = [c for c in cols if c["is_numeric"] and not _is_identifier_column(c)]
+        # Resolve planned metric cleanly
+        measure_cols = [c for c in cols if role_by_col.get(c["name"]) == "measure"]
         agg = str(merged_chart.get("aggregation") or "count").lower()
         if agg not in SUPPORTED_AGGREGATIONS:
             agg = "count"
         val_req = str(merged_chart.get("value_column") or "*").strip()
         val_meta = col_lookup.get(val_req.lower()) if val_req and val_req != "*" else None
         if agg != "count" and not val_meta:
-            val_meta = num_cols[-1] if num_cols else None
+            val_meta = measure_cols[-1] if measure_cols else None
             if not val_meta:
                 agg = "count"
         val_col = val_meta["name"] if val_meta else "*"
@@ -2254,11 +2504,10 @@ class ApexSelectAIBackend:
         metric_fa = _format_metric_label(agg, val_meta, "fa")
         metric_en = _format_metric_label(agg, val_meta, "en")
 
-        chosen_cands = (ordered_candidates or fallback_cats)[:3]
+        chosen = (ordered_candidates or fallback_cats)[:3]
         options = []
-        for c in chosen_cands:
-            c_fa = c["label_fa"]
-            c_en = c["label_en"]
+        for c in chosen:
+            c_fa, c_en = c["label_fa"], c["label_en"]
             opt_chart = {
                 "enabled": True,
                 "type": ctype,
@@ -2290,111 +2539,6 @@ class ApexSelectAIBackend:
                 }
             )
 
-        # Add a helpful 4th alternative-metric option on the top category when appropriate
-        if chosen_cands and len(options) < 4:
-            c0 = chosen_cands[0]
-            alt_opt = None
-            if agg != "count":
-                # If value_column was only mentioned in a filter, offer another numeric metric or row count
-                alt_num = next(
-                    (nc for nc in num_cols if not val_meta or nc["name"] != val_meta["name"]),
-                    None,
-                )
-                if val_meta and val_meta["name"].upper() in all_filtered_cols and alt_num:
-                    alt_m_fa = _format_metric_label("sum", alt_num, "fa")
-                    alt_m_en = _format_metric_label("sum", alt_num, "en")
-                    alt_chart = {
-                        "enabled": True,
-                        "type": ctype,
-                        "label_column": c0["name"],
-                        "value_column": alt_num["name"],
-                        "aggregation": "sum",
-                        "extra_column": str(merged_chart.get("extra_column") or ""),
-                        "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
-                        "title": f"{alt_m_fa} بر اساس {c0['label_fa']}" if lang == "fa" else f"{alt_m_en} by {c0['label_en']}",
-                    }
-                    alt_opt = {
-                        "label": f"بر اساس {c0['label_fa']} ({alt_m_fa})" if lang == "fa" else f"By {c0['label_en']} ({alt_m_en})",
-                        "prompt": (
-                            f"{ctype_fa} {alt_m_fa} بر اساس {c0['label_fa']} را نمایش بده"
-                            if lang == "fa"
-                            else f"Show {ctype_en} of {alt_m_en} grouped by {c0['label_en']}"
-                        ),
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": alt_chart,
-                            "answer": (
-                                f"{ctype_fa} بر اساس {c0['label_fa']} و {alt_m_fa} نمایش داده می‌شود."
-                                if lang == "fa"
-                                else f"Showing {ctype_en} of {alt_m_en} grouped by {c0['label_en']}."
-                            ),
-                        },
-                    }
-                else:
-                    cnt_chart = {
-                        "enabled": True,
-                        "type": ctype,
-                        "label_column": c0["name"],
-                        "value_column": "*",
-                        "aggregation": "count",
-                        "extra_column": str(merged_chart.get("extra_column") or ""),
-                        "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
-                        "title": f"تعداد بر اساس {c0['label_fa']}" if lang == "fa" else f"Count by {c0['label_en']}",
-                    }
-                    alt_opt = {
-                        "label": f"بر اساس {c0['label_fa']} (تعداد ردیف‌ها)" if lang == "fa" else f"By {c0['label_en']} (Row Count)",
-                        "prompt": (
-                            f"{ctype_fa} تعداد ردیف‌ها بر اساس {c0['label_fa']} را نمایش بده"
-                            if lang == "fa"
-                            else f"Show {ctype_en} of row count grouped by {c0['label_en']}"
-                        ),
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": cnt_chart,
-                            "answer": (
-                                f"{ctype_fa} تعداد ردیف‌ها بر اساس {c0['label_fa']} نمایش داده می‌شود."
-                                if lang == "fa"
-                                else f"Showing {ctype_en} of row count grouped by {c0['label_en']}."
-                            ),
-                        },
-                    }
-            elif num_cols:
-                n0 = num_cols[0]
-                sum_fa = _format_metric_label("sum", n0, "fa")
-                sum_en = _format_metric_label("sum", n0, "en")
-                sum_chart = {
-                    "enabled": True,
-                    "type": ctype,
-                    "label_column": c0["name"],
-                    "value_column": n0["name"],
-                    "aggregation": "sum",
-                    "extra_column": str(merged_chart.get("extra_column") or ""),
-                    "sort_by": str(merged_chart.get("sort_by") or "value_desc"),
-                    "title": f"{sum_fa} بر اساس {c0['label_fa']}" if lang == "fa" else f"{sum_en} by {c0['label_en']}",
-                }
-                alt_opt = {
-                    "label": f"بر اساس {c0['label_fa']} ({sum_fa})" if lang == "fa" else f"By {c0['label_en']} ({sum_en})",
-                    "prompt": (
-                        f"{ctype_fa} {sum_fa} بر اساس {c0['label_fa']} را نمایش بده"
-                        if lang == "fa"
-                        else f"Show {ctype_en} of {sum_en} grouped by {c0['label_en']}"
-                    ),
-                    "resolved_plan": {
-                        "view": "chart",
-                        "filters_action": "keep",
-                        "chart_config": sum_chart,
-                        "answer": (
-                            f"{ctype_fa} بر اساس {c0['label_fa']} و {sum_fa} نمایش داده می‌شود."
-                            if lang == "fa"
-                            else f"Showing {ctype_en} of {sum_en} grouped by {c0['label_en']}."
-                        ),
-                    },
-                }
-            if alt_opt:
-                options.append(alt_opt)
-
         filter_labels = [f.get("label", "") for f in active_filters if f.get("label")]
         if lang == "fa":
             if filter_labels:
@@ -2403,17 +2547,13 @@ class ApexSelectAIBackend:
                     f"ستون دسته‌بندی {ctype_fa} مشخص نشده است؛ بر اساس کدام ستون رسم شود؟"
                 )
             else:
-                question = f"ستون دسته‌بندی {ctype_fa} در درخواست مشخص نشده است؛ نمودار بر اساس کدام ستون رسم شود؟"
-            if unmentioned_id and lbl_meta:
-                reason = (
-                    f"از انتخاب پیش‌فرض ستون شناسه «{lbl_meta['label_fa']}» که در درخواست شما ذکر نشده بود جلوگیری شد. "
-                    "یکی از گزینه‌های زیر را انتخاب کنید یا نام ستون دلخواه را بنویسید."
-                )
-            elif constant_or_eq_filtered and lbl_meta:
-                reason = f"ستون «{lbl_meta['label_fa']}» قبلاً روی یک مقدار ثابت فیلتر شده و برای دسته‌بندی نمودار مناسب نیست."
+                question = f"ستون دسته‌بندی {ctype_fa} مشخص نشده است؛ نمودار بر اساس کدام ستون رسم شود؟"
+            if unmentioned_unique_key and lbl_meta:
+                reason = f"ستون «{lbl_meta['label_fa']}» یک شناسه یکتا است و در درخواست ذکر نشده بود؛ لطفاً ستون دسته‌بندی را انتخاب کنید."
+            elif collapsed_constant and lbl_meta:
+                reason = f"ستون «{lbl_meta['label_fa']}» در داده‌های فیلترشده فقط یک مقدار دارد و برای تفکیک نمودار مناسب نیست."
             else:
-                cand_names = "، ".join(c["label_fa"] for c in chosen_cands)
-                reason = f"ستون‌های دسته‌بندی معتبر در داده‌های فیلترشده: {cand_names}"
+                reason = f"ستون‌های دسته‌بندی معتبر: {'، '.join(c['label_fa'] for c in chosen)}"
         else:
             if filter_labels:
                 question = (
@@ -2421,17 +2561,13 @@ class ApexSelectAIBackend:
                     f"Which column should the {ctype_en} group by?"
                 )
             else:
-                question = f"No grouping column was specified for the {ctype_en}. Which column should I group by?"
-            if unmentioned_id and lbl_meta:
-                reason = (
-                    f"Prevented silently defaulting to unmentioned identifier column '{lbl_meta['label_en']}'. "
-                    "Pick a grouping dimension below or type any column name."
-                )
-            elif constant_or_eq_filtered and lbl_meta:
-                reason = f"Column '{lbl_meta['label_en']}' is already filtered to a single value and cannot meaningfully slice the chart."
+                question = f"Which column should the {ctype_en} group by?"
+            if unmentioned_unique_key and lbl_meta:
+                reason = f"'{lbl_meta['label_en']}' is a 1-to-1 unique key not requested by the user; please pick a grouping dimension."
+            elif collapsed_constant and lbl_meta:
+                reason = f"'{lbl_meta['label_en']}' has only 1 distinct value after filtering and cannot slice the chart."
             else:
-                cand_names = ", ".join(c["label_en"] for c in chosen_cands)
-                reason = f"Eligible grouping dimensions on filtered data: {cand_names}"
+                reason = f"Eligible grouping columns: {', '.join(c['label_en'] for c in chosen)}"
 
         return {
             "kind": "chart_grouping",
@@ -2782,421 +2918,23 @@ class ApexSelectAIBackend:
         )
         return report_result
 
-    def _detect_report_ambiguity(
-        self,
-        prompt: str,
-        table_meta: dict,
-        samples: dict[str, list],
-        cur_chart_cfg: dict,
-        lang: str,
-    ) -> dict | None:
-        """
-        Deterministic guard for clearly underspecified report commands so the agent asks
-        schema-grounded clarifying questions instead of guessing blindly.
-        Returns a clarification payload or None when the command is specific enough.
-        """
-        p = prompt.strip()
-        pl = p.lower()
-        cols = table_meta.get("column_meta") or []
-        if not cols:
-            return None
-
-        # Check if user explicitly referenced any column name or Persian/English label
-        mentioned_cols = [c for c in cols if _prompt_mentions_column(prompt, c)]
-
-        non_id_cat = [c for c in cols if not c["is_numeric"] and not _is_identifier_column(c) and not _is_date_column(c)]
-        non_id_text = [c for c in cols if not c["is_numeric"] and not _is_identifier_column(c)]
-        cat_cols = non_id_cat or non_id_text or [c for c in cols if not c["is_numeric"]]
-        num_cols = [
-            c for c in cols
-            if c["is_numeric"] and not _is_identifier_column(c)
-        ] or [c for c in cols if c["is_numeric"] and c["name"].upper() != "ID"]
-        status_col = next((c for c in cols if "status" in c["name"].lower()), None)
-
-        # Case 1: User says "filter/sort by name" when both ENGLISH_NAME and PERSIAN_NAME exist
-        en_name_col = next((c for c in cols if c["name"].upper() == "ENGLISH_NAME"), None)
-        fa_name_col = next((c for c in cols if c["name"].upper() == "PERSIAN_NAME"), None)
-        if en_name_col and fa_name_col:
-            asks_generic_name = (
-                bool(re.search(r"\bname\b", pl)) and not any(k in pl for k in ("english", "persian", "farsi"))
-            ) or (
-                ("نام" in p) and not any(k in p for k in ("انگلیسی", "فارسی"))
-            )
-            if asks_generic_name and any(k in pl for k in ("filter", "search", "empty", "null", "sort", "group", "chart", "فیلتر", "جستجو", "مرتب", "نمودار", "خالی", "تهی")):
-                if lang == "fa":
-                    return {
-                        "original_prompt": prompt,
-                        "question": "این جدول دو ستون «نام انگلیسی» و «نام فارسی» دارد. کدام ستون مدنظر شماست؟",
-                        "reason": "هر دو ستون نام انگلیسی و نام فارسی در جدول وجود دارند.",
-                        "options": [
-                            {
-                                "label": "فیلتر بر اساس نام فارسی (غیرتهی)",
-                                "prompt": "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده",
-                                "resolved_plan": {
-                                    "view": "report",
-                                    "filters_action": "replace",
-                                    "filters": [{"column": fa_name_col["name"], "op": "is_not_null", "value": None, "label": "نام فارسی تهی نباشد"}],
-                                    "answer": "ردیف‌هایی که نام فارسی دارند نمایش داده شدند.",
-                                },
-                            },
-                            {
-                                "label": "فیلتر بر اساس نام انگلیسی (غیرتهی)",
-                                "prompt": "آنهایی که نام انگلیسی دارند را بصورت لیست نمایش بده",
-                                "resolved_plan": {
-                                    "view": "report",
-                                    "filters_action": "replace",
-                                    "filters": [{"column": en_name_col["name"], "op": "is_not_null", "value": None, "label": "نام انگلیسی تهی نباشد"}],
-                                    "answer": "ردیف‌هایی که نام انگلیسی دارند نمایش داده شدند.",
-                                },
-                            },
-                            {
-                                "label": "مرتب‌سازی بر اساس نام فارسی",
-                                "prompt": "ردیف‌ها را بر اساس نام فارسی مرتب کن",
-                                "resolved_plan": {
-                                    "view": "report",
-                                    "filters_action": "keep",
-                                    "sort_by": fa_name_col["name"],
-                                    "sort_dir": "asc",
-                                    "answer": "ردیف‌ها بر اساس نام فارسی مرتب شدند.",
-                                },
-                            },
-                        ],
-                    }
-                return {
-                    "original_prompt": prompt,
-                    "question": "This table has both English Name and Persian Name columns. Which one would you like to use?",
-                    "reason": "Multiple name columns matched your request (ENGLISH_NAME, PERSIAN_NAME).",
-                    "options": [
-                        {
-                            "label": "Use Persian Name (non-empty)",
-                            "prompt": "Show rows where PERSIAN_NAME is not empty as a list",
-                            "resolved_plan": {
-                                "view": "report",
-                                "filters_action": "replace",
-                                "filters": [{"column": fa_name_col["name"], "op": "is_not_null", "value": None, "label": "Persian Name is not empty"}],
-                                "answer": "Showing rows where Persian Name is not empty.",
-                            },
-                        },
-                        {
-                            "label": "Use English Name (non-empty)",
-                            "prompt": "Show rows where ENGLISH_NAME is not empty as a list",
-                            "resolved_plan": {
-                                "view": "report",
-                                "filters_action": "replace",
-                                "filters": [{"column": en_name_col["name"], "op": "is_not_null", "value": None, "label": "English Name is not empty"}],
-                                "answer": "Showing rows where English Name is not empty.",
-                            },
-                        },
-                        {
-                            "label": "Sort by English Name",
-                            "prompt": "Sort rows ascending by ENGLISH_NAME",
-                            "resolved_plan": {
-                                "view": "report",
-                                "filters_action": "keep",
-                                "sort_by": en_name_col["name"],
-                                "sort_dir": "asc",
-                                "answer": "Sorted rows ascending by English Name.",
-                            },
-                        },
-                    ],
-                }
-
-        # Case 2: Generic "filter by status" / "فیلتر وضعیت" without specifying WHICH status value
-        if status_col and status_col["name"] in samples:
-            vals = [str(v) for v in samples[status_col["name"]][:4]]
-            asks_status = ("status" in pl or "وضعیت" in p) and any(k in pl for k in ("filter", "only", "show", "فیلتر", "فقط", "نشان", "نمایش"))
-            mentions_val = any(v.lower() in pl for v in vals)
-            asks_chart_or_group = any(k in pl for k in ("chart", "pie", "bar", "line", "doughnut", "group", "count", "نمودار", "گروه", "تعداد"))
-            if asks_status and not mentions_val and not asks_chart_or_group and len(vals) >= 2:
-                if lang == "fa":
-                    opts = [
-                        {
-                            "label": f"وضعیت = {v}",
-                            "prompt": f"فقط ردیف‌هایی که وضعیت آنها {v} است را نمایش بده",
-                            "resolved_plan": {
-                                "view": "report",
-                                "filters_action": "replace",
-                                "filters": [{"column": status_col["name"], "op": "eq", "value": v, "label": f"{status_col['label_fa']} = {v}"}],
-                                "answer": f"فیلتر {status_col['label_fa']} = {v} اعمال شد.",
-                            },
-                        }
-                        for v in vals[:3]
-                    ]
-                    opts.append(
-                        {
-                            "label": "نمودار دایره‌ای بر اساس وضعیت",
-                            "prompt": "تعداد ردیف‌ها را بر اساس وضعیت بصورت نمودار دایره‌ای نمایش بده",
-                            "resolved_plan": {
-                                "view": "chart",
-                                "filters_action": "keep",
-                                "chart_config": {
-                                    "enabled": True,
-                                    "type": "pie",
-                                    "label_column": status_col["name"],
-                                    "value_column": "*",
-                                    "aggregation": "count",
-                                    "title": f"تعداد بر اساس {status_col['label_fa']}",
-                                },
-                                "answer": f"نمودار دایره‌ای تعداد ردیف‌ها بر اساس {status_col['label_fa']} نمایش داده می‌شود.",
-                            },
-                        }
-                    )
-                    return {
-                        "original_prompt": prompt,
-                        "question": f"کدام مقدار از ستون «{status_col['label_fa']}» را می‌خواهید فیلتر کنید؟",
-                        "reason": f"مقادیر موجود در دیتابیس: {', '.join(vals)}",
-                        "options": opts,
-                    }
-                opts = [
-                    {
-                        "label": f"Status = {v}",
-                        "prompt": f"Filter rows where {status_col['name']} equals {v}",
-                        "resolved_plan": {
-                            "view": "report",
-                            "filters_action": "replace",
-                            "filters": [{"column": status_col["name"], "op": "eq", "value": v, "label": f"{status_col['label_en']} = {v}"}],
-                            "answer": f"Filtered where {status_col['label_en']} = {v}.",
-                        },
-                    }
-                    for v in vals[:3]
-                ]
-                opts.append(
-                    {
-                        "label": "Pie chart by Status",
-                        "prompt": f"Show a pie chart of row count grouped by {status_col['name']}",
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": {
-                                "enabled": True,
-                                "type": "pie",
-                                "label_column": status_col["name"],
-                                "value_column": "*",
-                                "aggregation": "count",
-                                "title": f"Count by {status_col['label_en']}",
-                            },
-                            "answer": f"Showing pie chart of row count grouped by {status_col['label_en']}.",
-                        },
-                    }
-                )
-                return {
-                    "original_prompt": prompt,
-                    "question": f"Which {status_col['label_en']} value would you like to filter on?",
-                    "reason": f"Available values in {table_meta['name']}: {', '.join(vals)}",
-                    "options": opts,
-                }
-
-        # Case 3: Bare / underspecified chart request with no prior chart and no column mentioned
-        bare_chart = bool(
-            re.fullmatch(
-                r"(?:show\s+)?(?:a\s+|me\s+a\s+)?(?:(?:pie|bar|line|doughnut|donut)\s+)?(?:chart|graph|plot|visualize|visualization)(?:\s+please)?[.?!]?",
-                pl,
-            )
-            or re.fullmatch(
-                r"(?:نمایش\s+|یک\s+)?نمودار(?:\s+(?:دایره‌ای|دایره\s+ای|میله‌ای|میله\s+ای|خطی|دونات))?(?:\s+بکش|\s+نشان\s+بده|\s+نمایش\s+بده)?[.؟!]?",
-                p,
-            )
-        )
-        if bare_chart and not cur_chart_cfg.get("enabled") and not mentioned_cols:
-            c1 = cat_cols[0] if cat_cols else cols[0]
-            c2 = cat_cols[1] if len(cat_cols) > 1 else c1
-            n1 = num_cols[0] if num_cols else None
-            req_type = "pie" if any(k in _norm_text(p) for k in ("pie", "دایره")) else (
-                "line" if any(k in _norm_text(p) for k in ("line", "خطی")) else (
-                    "doughnut" if any(k in _norm_text(p) for k in ("doughnut", "donut", "دونات")) else "bar"
-                )
-            )
-            if lang == "fa":
-                t1 = req_type if req_type != "bar" else "pie"
-                t2 = req_type if req_type != "pie" else "bar"
-                opts = [
-                    {
-                        "label": f"{CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} بر اساس {c1['label_fa']}",
-                        "prompt": f"تعداد ردیف‌ها را بر اساس {c1['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} نمایش بده",
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": {"enabled": True, "type": t1, "label_column": c1["name"], "value_column": "*", "aggregation": "count", "title": f"تعداد بر اساس {c1['label_fa']}"},
-                            "answer": f"{CHART_TYPE_LABELS_FA.get(t1, 'نمودار')} بر اساس {c1['label_fa']} نمایش داده می‌شود.",
-                        },
-                    },
-                    {
-                        "label": f"{CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} بر اساس {c2['label_fa']}",
-                        "prompt": f"تعداد ردیف‌ها را بر اساس {c2['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} نمایش بده",
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": {"enabled": True, "type": t2, "label_column": c2["name"], "value_column": "*", "aggregation": "count", "title": f"تعداد بر اساس {c2['label_fa']}"},
-                            "answer": f"{CHART_TYPE_LABELS_FA.get(t2, 'نمودار')} بر اساس {c2['label_fa']} نمایش داده می‌شود.",
-                        },
-                    },
-                ]
-                if n1:
-                    opts.append(
-                        {
-                            "label": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}",
-                            "prompt": f"مجموع {n1['label_fa']} را بر اساس {c1['label_fa']} بصورت {CHART_TYPE_LABELS_FA.get(req_type, 'نمودار میله‌ای')} نمایش بده",
-                            "resolved_plan": {
-                                "view": "chart",
-                                "filters_action": "keep",
-                                "chart_config": {"enabled": True, "type": req_type, "label_column": c1["name"], "value_column": n1["name"], "aggregation": "sum", "title": f"مجموع {n1['label_fa']} بر اساس {c1['label_fa']}"},
-                                "answer": f"{CHART_TYPE_LABELS_FA.get(req_type, 'نمودار میله‌ای')} مجموع {n1['label_fa']} بر اساس {c1['label_fa']} نمایش داده می‌شود.",
-                            },
-                        }
-                    )
-                return {
-                    "kind": "chart_grouping",
-                    "original_prompt": prompt,
-                    "question": f"نمودار جدول {table_meta['name']} بر اساس کدام ستون و معیار رسم شود؟",
-                    "reason": "ستون دسته‌بندی یا معیار عددی در درخواست مشخص نشده است.",
-                    "pending_chart": {"enabled": True, "type": req_type, "value_column": "*", "aggregation": "count"},
-                    "options": opts,
-                }
-            t1 = req_type if req_type != "bar" else "pie"
-            t2 = req_type if req_type != "pie" else "bar"
-            opts = [
-                {
-                    "label": f"{CHART_TYPE_LABELS_EN.get(t1, 'Chart').title()}: count by {c1['label_en']}",
-                    "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(t1, 'chart')} of row count grouped by {c1['name']}",
-                    "resolved_plan": {
-                        "view": "chart",
-                        "filters_action": "keep",
-                        "chart_config": {"enabled": True, "type": t1, "label_column": c1["name"], "value_column": "*", "aggregation": "count", "title": f"Count by {c1['label_en']}"},
-                        "answer": f"Showing {CHART_TYPE_LABELS_EN.get(t1, 'chart')} of row count grouped by {c1['label_en']}.",
-                    },
-                },
-                {
-                    "label": f"{CHART_TYPE_LABELS_EN.get(t2, 'Chart').title()}: count by {c2['label_en']}",
-                    "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(t2, 'chart')} of row count grouped by {c2['name']}",
-                    "resolved_plan": {
-                        "view": "chart",
-                        "filters_action": "keep",
-                        "chart_config": {"enabled": True, "type": t2, "label_column": c2["name"], "value_column": "*", "aggregation": "count", "title": f"Count by {c2['label_en']}"},
-                        "answer": f"Showing {CHART_TYPE_LABELS_EN.get(t2, 'chart')} of row count grouped by {c2['label_en']}.",
-                    },
-                },
-            ]
-            if n1:
-                opts.append(
-                    {
-                        "label": f"{CHART_TYPE_LABELS_EN.get(req_type, 'Bar chart').title()}: sum of {n1['label_en']} by {c1['label_en']}",
-                        "prompt": f"Show a {CHART_TYPE_LABELS_EN.get(req_type, 'bar chart')} of sum of {n1['name']} grouped by {c1['name']}",
-                        "resolved_plan": {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": {"enabled": True, "type": req_type, "label_column": c1["name"], "value_column": n1["name"], "aggregation": "sum", "title": f"Sum of {n1['label_en']} by {c1['label_en']}"},
-                            "answer": f"Showing {CHART_TYPE_LABELS_EN.get(req_type, 'bar chart')} of sum of {n1['label_en']} grouped by {c1['label_en']}.",
-                        },
-                    }
-                )
-            return {
-                "kind": "chart_grouping",
-                "original_prompt": prompt,
-                "question": f"Which column and metric should the {table_meta['name']} chart visualize?",
-                "reason": "No grouping dimension or numeric metric was specified.",
-                "pending_chart": {"enabled": True, "type": req_type, "value_column": "*", "aggregation": "count"},
-                "options": opts,
-            }
-
-        # Case 4: Generic "top / highest / best / بیشترین" with multiple numeric metrics and none named
-        bare_top = (
-            bool(re.search(r"\b(top|highest|largest|best|rank|sort)\b", pl))
-            or any(k in p for k in ("بیشترین", "برترین", "بالاترین", "مرتب"))
-        )
-        if bare_top and not mentioned_cols and len(num_cols) >= 2 and not any(k in pl for k in ("all", "clear", "reset", "همه", "پاک")):
-            if lang == "fa":
-                opts = [
-                    {
-                        "label": f"برترین‌ها بر اساس {nc['label_fa']}",
-                        "prompt": f"ردیف‌ها را بر اساس {nc['label_fa']} بصورت نزولی مرتب کن",
-                        "resolved_plan": {
-                            "view": "report",
-                            "filters_action": "keep",
-                            "sort_by": nc["name"],
-                            "sort_dir": "desc",
-                            "answer": f"ردیف‌ها بر اساس {nc['label_fa']} بصورت نزولی مرتب شدند.",
-                        },
-                    }
-                    for nc in num_cols[:3]
-                ]
-                return {
-                    "original_prompt": prompt,
-                    "question": "رتبه‌بندی بر اساس کدام ستون عددی انجام شود؟",
-                    "reason": f"چند ستون عددی در {table_meta['name']} وجود دارد.",
-                    "options": opts,
-                }
-            opts = [
-                {
-                    "label": f"Rank by {nc['label_en']} (highest first)",
-                    "prompt": f"Sort {table_meta['name']} descending by {nc['name']}",
-                    "resolved_plan": {
-                        "view": "report",
-                        "filters_action": "keep",
-                        "sort_by": nc["name"],
-                        "sort_dir": "desc",
-                        "answer": f"Sorted {table_meta['name']} descending by {nc['label_en']}.",
-                    },
-                }
-                for nc in num_cols[:3]
-            ]
-            return {
-                "original_prompt": prompt,
-                "question": f"Which metric in {table_meta['name']} should I rank by?",
-                "reason": f"Multiple numeric columns exist ({', '.join(c['name'] for c in num_cols[:4])}).",
-                "options": opts,
-            }
-
-        return None
-
-    def _detect_chat_ambiguity(self, prompt: str, valid_tables: list[str], history: list, lang: str) -> dict | None:
-        if history or len(valid_tables) < 2:
-            return None
-        p = prompt.strip()
-        pl = p.lower()
-        mentions_table = any(t.lower() in pl for t in valid_tables)
-        if mentions_table:
-            return None
-        # Catch super-generic multi-table prompts like "show top records" / "how many rows" / "show summary"
-        generic = bool(
-            re.fullmatch(
-                r"(?:show\s+)?(?:me\s+)?(?:the\s+)?(?:top\s+\d*\s*)?(?:records|rows|data|summary|stats|count|report|chart|everything|overview)[.?!]?",
-                pl,
-            )
-            or re.fullmatch(r"(?:نمایش\s+)?(?:آمار|گزارش|خلاصه|تعداد\s+ردیف(?:‌ها)?|برترین(?:‌ها)?|نمودار)[.؟!]?", p)
-        )
-        if not generic:
-            return None
-        if lang == "fa":
-            return {
-                "original_prompt": prompt,
-                "question": "کدام جدول از پایگاه داده مدنظر شماست؟",
-                "reason": f"چند جدول فعال وجود دارد: {', '.join(valid_tables[:5])}",
-                "options": [
-                    {"label": f"خلاصه و تعداد ردیف‌های {t}", "prompt": f"تعداد ردیف‌ها و خلاصه داده‌های جدول {t} را نشان بده"}
-                    for t in valid_tables[:4]
-                ],
-            }
-        return {
-            "original_prompt": prompt,
-            "question": "Which table in the active database would you like to query?",
-            "reason": f"Multiple tables are available: {', '.join(valid_tables[:5])}",
-            "options": [
-                {"label": f"Analyze {t} (row count & breakdown)", "prompt": f"Show total row count and a summary breakdown for table {t}"}
-                for t in valid_tables[:4]
-            ],
-        }
-
     def handle_report_ai_search(self, payload: dict) -> dict:
         """
         Natural-language "Search with AI" for the Interactive Report.
-        Translates Persian or English commands into structured Interactive Report actions:
-          - Filter chips (add / replace / clear / keep)
-          - View mode (`report` vs `chart`)
-          - Chart config (all 9 types, label_column, value_column, aggregation, extra_column, title)
-          - Sorting & visible columns
-          - Interactive clarification (`action: "clarify"`) when a prompt is genuinely ambiguous
-          - Optional cross-table `custom_sql` fallback with 1-shot SQL self-repair
-          - Deterministic `attribution` provenance metadata on every response
+        Uses a generalizable, schema-agnostic Assess-Before-Act workflow (zero hardcoded
+        table/column keyword spotting):
+          1. Profiles the active table statistically (row count, column roles, distinct counts,
+             numeric/date ranges, and categorical samples).
+          2. Runs a cognitive-first JSON plan that evaluates `intent_analysis` (explicit
+             requirements, missing/ambiguous dimensions, requires_guessing, confidence) BEFORE
+             selecting an action.
+          3. Enforces epistemic self-consistency: whenever guessing is required or confidence
+             is low, applies unambiguous filters immediately and asks data-grounded clarifying
+             questions with validated `resolved_plan` options for instant click execution.
+          4. Runs a purely statistical post-plan degeneracy check on chart groupings (constant
+             or unmentioned 1-to-1 unique keys).
+          5. Supports cross-table `custom_sql` with 1-shot SQL self-repair and deterministic
+             `attribution` provenance metadata.
         """
         t_start = time.time()
         prompt = (payload.get("prompt") or "").strip()
@@ -3220,11 +2958,11 @@ class ApexSelectAIBackend:
         resolved_plan = payload.get("resolved_plan") if isinstance(payload.get("resolved_plan"), dict) else None
 
         steps = []
-        samples = self._sample_column_values(table_meta, is_oracle)
+        table_profile = self._profile_table_columns(table_meta, is_oracle)
         steps.append(
             {
                 "phase": "schema",
-                "label": f"Inspected {tname} ({len(table_meta['column_meta'])} columns, {len(samples)} sampled)",
+                "label": f"Profiled {tname} ({table_profile['total_rows']} rows, {len(table_profile['columns'])} columns)",
                 "status": "ok",
             }
         )
@@ -3271,63 +3009,14 @@ class ApexSelectAIBackend:
                     reason_label=f"Matched grouping column from user reply (no extra LLM call): {prompt[:60]}",
                 )
 
-        # Deterministic pre-LLM ambiguity guard (skipped if user is already answering a clarification or force_execute=True)
-        if not clar_ctx and not force_execute:
-            amb = self._detect_report_ambiguity(prompt, table_meta, samples, cur_chart_cfg, lang)
-            if amb:
-                steps.append({"phase": "ambiguity", "label": amb["reason"], "status": "warn"})
-                cur_state = self.run_report_query(
-                    {
-                        "table": tname,
-                        "lang": lang,
-                        "filters": cur_filters,
-                        "sort_by": cur_sort_by,
-                        "sort_dir": cur_sort_dir,
-                        "visible_columns": cur_vis_cols,
-                        "page": 1,
-                        "page_size": int(payload.get("page_size") or 15),
-                        "chart_config": cur_chart_cfg if cur_chart_cfg.get("enabled") else None,
-                    }
-                )
-                cur_state["view"] = cur_view if (cur_view == "chart" and cur_state.get("chart")) else "report"
-                cur_state["chart_config"] = cur_chart_cfg if cur_chart_cfg.get("enabled") else None
-                cur_state["needs_clarification"] = True
-                cur_state["clarification"] = amb
-                cur_state["ai_action"] = "clarify"
-                cur_state["ai_answer"] = amb["question"]
-                cur_state["ai_latency_s"] = round(time.time() - t_start, 2)
-                cur_state["llm_latency_s"] = 0.0
-                cur_state["attribution"] = self._build_attribution(
-                    status="clarification_needed",
-                    verified=False,
-                    tables_used=[tname],
-                    row_count=cur_state.get("total_rows"),
-                    sql_executed=cur_state.get("sql") or "",
-                    filters_applied=[f.get("label", "") for f in cur_filters if f.get("enabled", True)],
-                    steps=steps,
-                )
-                return cur_state
-
-        cols_desc = []
-        for c in table_meta["column_meta"]:
-            entry = {
-                "name": c["name"],
-                "label_en": c["label_en"],
-                "label_fa": c["label_fa"],
-                "type": c["type"],
-                "is_numeric": c["is_numeric"],
-            }
-            if c["name"] in samples:
-                entry["sample_values"] = samples[c["name"]]
-            cols_desc.append(entry)
-
-        system_prompt = f"""You control an Interactive Database Report UI (like Oracle APEX Interactive Report with Search with AI).
-Active table: {tname}
+        lang_name = "Persian" if lang == "fa" else "English"
+        system_prompt = f"""You are an analytical agent controlling an Interactive Database Report UI.
+Active table: {tname} ({table_profile['total_rows']} total rows)
 All tables in database: {valid_tables}
-Active table columns (with English/Persian labels & sample values):
-{json.dumps(cols_desc, ensure_ascii=False)}
+Statistical column profile of {tname} (roles: unique_key, category, measure, date, constant, text):
+{json.dumps(table_profile['columns'], ensure_ascii=False)}
 
-Current report state:
+Current UI report state:
 {json.dumps({
     "view": cur_view,
     "filters": cur_filters,
@@ -3337,9 +3026,20 @@ Current report state:
     "chart_config": cur_chart_cfg,
 }, ensure_ascii=False)}
 
-Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with this schema:
+Return ONLY one compact, strictly valid RFC-8259 JSON object (no markdown fences, no commentary) using this cognitive-first schema:
 {{
-  "action": "report_update" | "custom_sql" | "clarify",
+  "intent_analysis": {{
+    "explicit_requirements": ["<concrete constraints explicitly stated by the user>"],
+    "missing_or_ambiguous": [
+      {{
+        "dimension": "metric|grouping|filter_value|threshold|time_range|target_column|chart_type|aggregation|interpretation",
+        "description": "<what is vague, subjective, or underspecified given the table profile>"
+      }}
+    ],
+    "requires_guessing": true or false,
+    "confidence": 0.0 to 1.0
+  }},
+  "action": "clarify" | "report_update" | "custom_sql",
   "view": "report" | "chart",
   "filters_action": "keep" | "replace" | "add" | "clear",
   "filters": [
@@ -3347,10 +3047,10 @@ Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with 
       "column": "<exact column name from active table>",
       "op": "eq"|"neq"|"contains"|"not_contains"|"starts_with"|"gt"|"gte"|"lt"|"lte"|"is_null"|"is_not_null"|"in",
       "value": null or string or number or array,
-      "label": "<short human-readable filter chip label in {'Persian' if lang == 'fa' else 'English'}>"
+      "label": "<short filter chip label in {lang_name}>"
     }}
   ],
-  "sort_by": "<exact column name or empty string to keep>",
+  "sort_by": "<exact column name or empty string>",
   "sort_dir": "asc" | "desc",
   "visible_columns": null or ["<exact column names>"],
   "chart_config": null or {{
@@ -3359,35 +3059,47 @@ Return ONLY a valid JSON object (no markdown, no explanation outside JSON) with 
     "label_column": "<exact column name>",
     "value_column": "*" or "<exact numeric column name>",
     "aggregation": "count"|"sum"|"avg"|"min"|"max"|"none",
-    "extra_column": "" or "<optional second column to display alongside chart labels, e.g. PAGE_NUMBER>",
+    "extra_column": "" or "<optional secondary column to display alongside chart slices>",
     "x_column": "" or "<numeric col for scatter/bubble>",
     "y_column": "" or "<numeric col for scatter/bubble>",
     "r_column": "" or "<numeric col for bubble size>",
     "sort_by": "value_desc"|"value_asc"|"label_asc"|"label_desc",
-    "title": "<short chart title in {'Persian' if lang == 'fa' else 'English'}>"
+    "title": "<short chart title in {lang_name}>"
   }},
-  "custom_sql": "" or "<ONLY if the query requires joining OTHER tables not in {tname}; must be read-only {dialect}>",
-  "assumptions": ["<short explicit assumption if any default was chosen, else empty list>"],
+  "custom_sql": "" or "<ONLY when joining OTHER tables not in {tname}; must be read-only {dialect}>",
+  "assumptions": ["<explicit assumption if any minor default was applied, else empty list>"],
   "clarification": null or {{
-    "question": "<concise clarifying question in {'Persian' if lang == 'fa' else 'English'}>",
-    "reason": "<brief explanation of the ambiguity>",
+    "question": "<1 concise clarifying question in {lang_name}>",
+    "reason": "<brief explanation of what is ambiguous in {lang_name}>",
     "options": [
-      {{"label": "<short button label>", "prompt": "<complete unambiguous command to run if user clicks this option>"}}
+      {{
+        "label": "<short clickable button label in {lang_name}>",
+        "prompt": "<complete unambiguous command in {lang_name}>",
+        "plan": {{
+          "view": "report" | "chart",
+          "filters_action": "keep" | "replace" | "add" | "clear",
+          "filters": [],
+          "sort_by": "",
+          "sort_dir": "asc" | "desc",
+          "chart_config": null
+        }}
+      }}
     ]
   }},
-  "answer": "<1 short sentence confirming what changed, or the clarifying question, in {'Persian' if lang == 'fa' else 'English'}>"
+  "answer": "<1 concise sentence in {lang_name}>"
 }}
 
-Important rules:
-1. Prefer "action": "report_update" whenever the question can be answered unambiguously on the active table "{tname}".
-2. Use "action": "clarify" when the command is genuinely ambiguous (e.g., multiple columns or status values could match, or a chart's grouping dimension/axis was NOT specified). Provide 2 to 4 concrete clickable options grounded in the real columns/sample_values above. Do NOT ask for clarification when the command is clear!
-3. NEVER silently guess an unmentioned identifier/code column (such as ORDER_CODE, ORDER_ID, PAGE_ID, USER_ID, USERNAME) or an equality-filtered column as chart_config.label_column! If the user specifies filters + a chart type (e.g. pie/bar chart) WITHOUT specifying which column to group by (no "by ..." / "بر اساس ..." / "به تفکیک ..."), return "action": "clarify", STILL populate the unambiguous "filters" and "filters_action" (so the filters are applied immediately), and ask which non-filtered categorical column to group the chart by.
-4. If the user asks to filter rows and view as a list/table (e.g. "آنهایی که نام فارسی دارند را بصورت لیست نمایش بده" / "show rows with non-empty X as a list"), set "view": "report", "filters_action": "replace", and add the filter chip (e.g. op="is_not_null", label="نام فارسی تهی نباشد").
-5. If the user asks to show a chart (pie/bar/line/doughnut/radar/polarArea/scatter/bubble) while filters are already active (e.g. "بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده"), set "filters_action": "keep", "view": "chart", and populate "chart_config". When the user asks to ALSO show another column (e.g. page number / شماره صفحه) on a chart, set "extra_column" to that column name (e.g. "PAGE_NUMBER")!
-6. If the user asks a short follow-up like "نمودار میله ای هم" / "as bar chart too" / "switch to doughnut", keep all existing filters ("filters_action": "keep") and preserve the previous chart's label_column/value_column/aggregation/extra_column while changing only "type".
-7. If the user asks to reset/clear filters or show all rows, set "filters_action": "clear" and "view": "report".
-8. Use EXACT column names and EXACT sample value spellings (e.g., "فعال", "غیرفعال", "Active", "Completed").
-9. Output compact, strictly valid RFC-8259 JSON (no trailing commas, escape any inner quotes, no markdown fences).
+Epistemic & Execution Policy (generalize across ALL schemas and languages):
+1. ASSESS FIRST: Fill `intent_analysis` rigorously BEFORE choosing `action`. Ask yourself: can I execute the user's request faithfully without inventing thresholds, metrics, filter values, time ranges, target columns, or chart groupings?
+2. CLARIFY WHENEVER GUESSING IS NEEDED: Set `requires_guessing: true` and `"action": "clarify"` whenever the request is vague, subjective, or underspecified — for example:
+   - Subjective/unquantified terms (e.g., "large/big", "high/low", "expensive", "best/top", "good/bad", "important", "problematic", "recent/old" with no numeric cutoff or date window, or when multiple `measure` columns could apply).
+   - Open-ended or underspecified prompts (e.g., asking for a "summary", "analysis", "report", "comparison", or "chart" without specifying what dimension/metric to show).
+   - Chart requests without an explicit grouping dimension — NEVER guess a `unique_key` column or a `constant`/filtered column as `chart_config.label_column`.
+   - Ambiguous column references matching multiple schema columns, or filtering on a column without stating the target value.
+3. PARTIAL EXECUTION DURING CLARIFICATION: When the user states concrete, unambiguous filters alongside an ambiguous request (e.g., specific filters + a chart type without a grouping column), STILL populate those unambiguous `filters` and `filters_action` while setting `"action": "clarify"`, so the filters are applied immediately while awaiting clarification.
+4. GROUNDED CLICKABLE OPTIONS: Every clarification must provide 2 to 4 concrete options grounded strictly in the table's real columns, `min`/`max`/`avg` statistics, and `sample_values`. Populate each option's `plan` object with the exact filters/sort/chart_config so clicking executes instantly without guessing.
+5. EXECUTE DIRECTLY WHEN CLEAR: If the user's intent is clear and unambiguous (`missing_or_ambiguous: []`, `requires_guessing: false`, `confidence >= 0.75`) — including explicit filter/list/sort/chart commands, clearing/resetting filters, or short follow-ups modifying an already-active chart (such as changing only the chart `type` while keeping active filters and grouping) — set `"action": "report_update"` and execute directly without unnecessary questions.
+6. Use EXACT column names and EXACT `sample_values` spellings from the profile above. Escape any interior quotes in JSON strings.
 """
 
         if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
@@ -3401,7 +3113,7 @@ Important rules:
                 f"Original ambiguous command: {clar_ctx.get('original_prompt')}\n"
                 f"Clarification question asked: {clar_ctx.get('question', '')}\n"
                 f"User's clarification answer: {prompt}{active_f_note}\n"
-                "Now resolve and execute with action='report_update' or 'custom_sql' (do NOT ask for clarification again)."
+                "The user has now clarified their intent. Set requires_guessing=false and execute directly with action='report_update' or 'custom_sql' (do NOT ask for clarification again)."
             )
             steps.append({"phase": "ambiguity", "label": f"Applied user clarification: {prompt[:60]}", "status": "ok"})
         else:
@@ -3415,7 +3127,7 @@ Important rules:
                 {"role": "user", "content": user_content},
             ],
             temperature=0.0,
-            max_tokens=1200,
+            max_tokens=1400,
             json_mode=True,
         )
 
@@ -3436,14 +3148,42 @@ Important rules:
                     },
                 ],
                 temperature=0.0,
-                max_tokens=1200,
+                max_tokens=1400,
                 json_mode=True,
             )
             llm_dt += repair_dt
             plan = _extract_json_object(repair_msg.get("content") or "")
             steps.append({"phase": "repair", "label": "Auto-repaired malformed LLM JSON plan", "latency_s": round(repair_dt, 2), "status": "ok"})
+
         col_lookup = {c["name"].lower(): c for c in table_meta["column_meta"]}
         action = str(plan.get("action") or "report_update").lower()
+
+        # Inspect cognitive-first intent_analysis and enforce epistemic self-consistency
+        ia = plan.get("intent_analysis") if isinstance(plan.get("intent_analysis"), dict) else {}
+        missing_items = [m for m in (ia.get("missing_or_ambiguous") or []) if m]
+        requires_guessing = bool(ia.get("requires_guessing", False))
+        try:
+            confidence = float(ia.get("confidence", 1.0))
+        except Exception:
+            confidence = 1.0
+
+        if ia:
+            dims = [
+                str(m.get("dimension") or m.get("description") or "")[:30]
+                if isinstance(m, dict)
+                else str(m)[:30]
+                for m in missing_items[:4]
+            ]
+            steps.append(
+                {
+                    "phase": "assess",
+                    "label": (
+                        f"Intent assessment: confidence={confidence:.2f}, guessing={requires_guessing}"
+                        + (f", gaps=[{', '.join(dims)}]" if dims else "")
+                    ),
+                    "status": "warn" if (requires_guessing or missing_items or confidence < 0.72) else "ok",
+                }
+            )
 
         steps.append({"phase": "llm", "label": f"Planned '{action}' via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"})
 
@@ -3456,28 +3196,65 @@ Important rules:
             != [(f.get("column"), f.get("op"), str(f.get("value"))) for f in final_filters if f.get("enabled", True)]
         )
 
-        # Handle LLM-initiated clarification cleanly while applying any unambiguous extracted filters
-        if action == "clarify" and not force_execute and not clar_ctx:
+        # Epistemic Self-Consistency Gate:
+        # Even if the model habitually set action='report_update' after admitting in intent_analysis
+        # that requires_guessing=true, missing_or_ambiguous is non-empty, or confidence < 0.72,
+        # enforce clarification instead of executing on silent guesses!
+        epistemic_clarify = (
+            not force_execute
+            and not clar_ctx
+            and (
+                action == "clarify"
+                or requires_guessing
+                or len(missing_items) > 0
+                or confidence < 0.72
+            )
+        )
+        if epistemic_clarify:
             raw_clar = plan.get("clarification") if isinstance(plan.get("clarification"), dict) else {}
-            q_txt = str(raw_clar.get("question") or plan.get("answer") or "").strip()
+            q_txt = str(raw_clar.get("question") or (plan.get("answer") if action == "clarify" else "") or "").strip()
+            raw_opts = raw_clar.get("options") if isinstance(raw_clar.get("options"), list) else []
+
+            # If model admitted ambiguity in intent_analysis but skipped populating clarification.options,
+            # run a fast targeted gap-formulation call grounded strictly in the live table profile.
+            if not (q_txt and raw_opts):
+                gap_clar, gap_dt = self._formulate_clarification_from_gaps(
+                    prompt=prompt,
+                    missing_items=missing_items or [{"dimension": "interpretation", "description": "Ambiguous or low-confidence request"}],
+                    table_profile=table_profile,
+                    final_filters=final_filters,
+                    lang=lang,
+                )
+                llm_dt += gap_dt
+                if isinstance(gap_clar, dict):
+                    raw_clar = gap_clar
+                    q_txt = str(gap_clar.get("question") or "").strip()
+                    raw_opts = gap_clar.get("options") if isinstance(gap_clar.get("options"), list) else []
+                    steps.append({"phase": "ambiguity", "label": "Formulated grounded clarification options from detected gaps", "latency_s": round(gap_dt, 2), "status": "ok"})
+
             opts = []
-            for o in (raw_clar.get("options") or [])[:4]:
+            for o in raw_opts[:4]:
                 if isinstance(o, dict) and o.get("label"):
                     opt_entry = {"label": str(o["label"]).strip(), "prompt": str(o.get("prompt") or o["label"]).strip()}
-                    if isinstance(o.get("resolved_plan"), dict):
-                        opt_entry["resolved_plan"] = o["resolved_plan"]
-                    elif isinstance(o.get("chart_config"), dict):
-                        opt_entry["resolved_plan"] = {
-                            "view": "chart",
-                            "filters_action": "keep",
-                            "chart_config": o["chart_config"],
-                        }
+                    candidate_plan = o.get("resolved_plan") or o.get("plan")
+                    if not candidate_plan and isinstance(o.get("chart_config"), dict):
+                        candidate_plan = {"view": "chart", "filters_action": "keep", "chart_config": o["chart_config"]}
+                    sanitized = self._sanitize_option_plan(candidate_plan, table_meta, lang)
+                    if sanitized:
+                        opt_entry["resolved_plan"] = sanitized
                     opts.append(opt_entry)
+
             if q_txt and opts:
+                reason_txt = str(raw_clar.get("reason") or "").strip()
+                if not reason_txt and missing_items:
+                    reason_txt = "; ".join(
+                        str(m.get("description") or m.get("dimension") or "") if isinstance(m, dict) else str(m)
+                        for m in missing_items[:2]
+                    ).strip("; ")
                 clar_obj = {
                     "original_prompt": prompt,
                     "question": q_txt,
-                    "reason": str(raw_clar.get("reason") or "").strip(),
+                    "reason": reason_txt,
                     "options": opts,
                 }
                 self._enrich_llm_chart_clarification(
@@ -3496,7 +3273,7 @@ Important rules:
                             "status": "ok",
                         }
                     )
-                steps.append({"phase": "ambiguity", "label": clar_obj["reason"] or "Requested user clarification", "status": "warn"})
+                steps.append({"phase": "ambiguity", "label": reason_txt or "Requested user clarification", "status": "warn"})
                 keep_prev_chart = bool(not filters_changed and cur_view == "chart" and cur_chart_cfg.get("enabled"))
                 cur_state = self.run_report_query(
                     {
@@ -3562,19 +3339,17 @@ Important rules:
         if custom_sql and not _is_readonly_select(custom_sql):
             custom_sql = ""
 
-        # Post-plan deterministic chart-grouping ambiguity guard:
-        # Never allow the LLM to silently default `label_column` to an unmentioned identifier
-        # (e.g. ORDER_CODE / شماره سفارش), an equality-filtered column, or an arbitrary category
-        # when multiple valid grouping columns exist. Apply the unambiguous filters immediately
-        # and ask a crisp follow-up with instant-apply options!
+        # Purely statistical post-plan chart-degeneracy check (zero hardcoded column names/keywords):
+        # Catches charts grouping by a constant filtered column or an unmentioned 1-to-1 unique_key.
         if view == "chart" and not force_execute and not clar_ctx and not custom_sql:
             tref = self._quote_table(tname)
             where_sql, where_params = self._build_where_clause(table_meta, final_filters, None, is_oracle)
             cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}", params=where_params, max_rows=1)
             filtered_cnt = int(cnt_rows[0]["CNT"]) if cnt_rows else 0
-            chart_amb = self._validate_chart_plan_ambiguity(
+            chart_amb = self._check_statistical_chart_degeneracy(
                 prompt=prompt,
                 table_meta=table_meta,
+                table_profile=table_profile,
                 cur_filters=cur_filters,
                 final_filters=final_filters,
                 merged_chart=merged_chart,
@@ -3882,6 +3657,8 @@ Important rules:
         lang = (payload.get("lang") or ("fa" if _has_persian(prompt) else "en")).lower()
         dialect, schema_ddl, valid_tables = self._active_dialect_and_schema()
         is_oracle = self.oracle_conn is not None
+        clar_ctx = payload.get("clarification_context") or None
+        force_execute = bool(payload.get("force_execute", False))
 
         if mode == "chat":
             msgs = [{"role": "system", "content": f"You are a concise, helpful SQL and Oracle Database assistant running on local {self.model}. Reply in the same language as the user (Persian or English)."}]
@@ -3936,27 +3713,8 @@ Important rules:
 
         if mode == "sql":
             steps = []
-            amb = self._detect_chat_ambiguity(prompt, valid_tables, history, lang)
-            if amb:
-                steps.append({"phase": "ambiguity", "label": amb["reason"], "status": "warn"})
-                return {
-                    "mode": "sql",
-                    "model": self.model,
-                    "db_type": self._active_db_mode(),
-                    "answer": amb["question"],
-                    "needs_clarification": True,
-                    "clarification": amb,
-                    "sql": "",
-                    "rows": [],
-                    "chart": None,
-                    "attribution": self._build_attribution(
-                        status="clarification_needed",
-                        verified=False,
-                        tables_used=valid_tables[:5],
-                        steps=steps,
-                    ),
-                    "latency_s": round(time.time() - t_start, 2),
-                }
+            db_profiles = self._compact_db_profiles(valid_tables, is_oracle)
+            steps.append({"phase": "schema", "label": f"Profiled {len(db_profiles)} database table(s)", "status": "ok"})
 
             hist_ctx = ""
             if history:
@@ -3967,14 +3725,126 @@ Important rules:
                 if hist_lines:
                     hist_ctx = "Recent conversation context:\n" + "\n".join(hist_lines) + "\n\n"
 
-            sql_prompt = (
-                f"Generate a single read-only SELECT query in {dialect} using ONLY the tables and columns below. "
-                "Return ONLY raw SQL with no markdown fences, no trailing semicolon, and no explanation.\n\n"
-                f"{schema_ddl}\n\n"
-                f"{hist_ctx}Question: {prompt}"
+            lang_name = "Persian" if lang == "fa" else "English"
+            sql_sys = (
+                f"You are a reliable {dialect} database analyst. Follow an Assess-Before-Act workflow.\n"
+                f"Database schema:\n{schema_ddl}\n\n"
+                f"Table statistical profiles:\n{json.dumps(db_profiles, ensure_ascii=False)}\n\n"
+                "Return ONLY one compact valid JSON object (no markdown fences) with this schema:\n"
+                '{"intent_analysis":{"explicit_requirements":["..."],"missing_or_ambiguous":[{"dimension":"target_table|metric|grouping|filter_value|threshold|time_range|target_column|interpretation","description":"..."}],"requires_guessing":true|false,"confidence":0.0},'
+                '"action":"clarify"|"execute_sql",'
+                '"sql":"<single read-only SELECT query with no trailing semicolon, when action=execute_sql>",'
+                f'"clarification":null|{{"question":"<concise question in {lang_name}>","reason":"<brief reason in {lang_name}>","options":[{{"label":"<short label in {lang_name}>","prompt":"<unambiguous full question in {lang_name}>"}}]}}}}\n'
+                "Rules:\n"
+                "1. Assess `intent_analysis` FIRST. If answering faithfully requires guessing a target table (when multiple tables match), a subjective cutoff ('large', 'best', 'recent', 'بزرگ', 'مهم', 'اخیر'), an unspecified metric/column, or an open-ended summary, set requires_guessing=true, action='clarify', and provide 2-4 concrete clickable options grounded strictly in the real tables, columns, ranges, and samples above.\n"
+                "2. When the question is clear and unambiguous (or the user just answered a clarification), set requires_guessing=false, action='execute_sql', and return exact read-only SQL."
             )
-            msg, llm_dt = self._call_llm([{"role": "user", "content": sql_prompt}], temperature=0.0, max_tokens=256)
-            sql = _strip_sql_fences(msg.get("content") or "")
+            if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
+                sql_user = (
+                    f"{hist_ctx}Original question: {clar_ctx.get('original_prompt')}\n"
+                    f"Clarification asked: {clar_ctx.get('question', '')}\n"
+                    f"User's clarification answer: {prompt}\n"
+                    "Resolve with action='execute_sql' (do NOT ask for clarification again)."
+                )
+            else:
+                sql_user = f"{hist_ctx}Question: {prompt}"
+
+            msg, llm_dt = self._call_llm(
+                [{"role": "system", "content": sql_sys}, {"role": "user", "content": sql_user}],
+                temperature=0.0,
+                max_tokens=900,
+                json_mode=True,
+            )
+            raw_sql_plan = msg.get("content") or ""
+            try:
+                sql_plan = _extract_json_object(raw_sql_plan)
+            except ValueError:
+                # Fallback if model returned raw SELECT directly
+                stripped = _strip_sql_fences(raw_sql_plan)
+                if _is_readonly_select(stripped):
+                    sql_plan = {"action": "execute_sql", "sql": stripped, "intent_analysis": {"requires_guessing": False, "confidence": 0.9, "missing_or_ambiguous": []}}
+                else:
+                    raise
+
+            ia = sql_plan.get("intent_analysis") if isinstance(sql_plan.get("intent_analysis"), dict) else {}
+            missing_items = [m for m in (ia.get("missing_or_ambiguous") or []) if m]
+            requires_guessing = bool(ia.get("requires_guessing", False))
+            try:
+                confidence = float(ia.get("confidence", 1.0))
+            except Exception:
+                confidence = 1.0
+            sql_action = str(sql_plan.get("action") or "execute_sql").lower()
+            if ia:
+                dims = [str(m.get("dimension") if isinstance(m, dict) else m)[:28] for m in missing_items[:4]]
+                steps.append(
+                    {
+                        "phase": "assess",
+                        "label": f"Intent assessment: confidence={confidence:.2f}, guessing={requires_guessing}" + (f", gaps=[{', '.join(dims)}]" if dims else ""),
+                        "status": "warn" if (requires_guessing or missing_items or confidence < 0.72) else "ok",
+                    }
+                )
+
+            if not force_execute and not clar_ctx and (sql_action == "clarify" or requires_guessing or len(missing_items) > 0 or confidence < 0.72):
+                raw_clar = sql_plan.get("clarification") if isinstance(sql_plan.get("clarification"), dict) else {}
+                q_txt = str(raw_clar.get("question") or "").strip()
+                opts = [
+                    {"label": str(o.get("label", "")).strip(), "prompt": str(o.get("prompt") or o.get("label", "")).strip()}
+                    for o in (raw_clar.get("options") or [])[:4]
+                    if isinstance(o, dict) and o.get("label")
+                ]
+                if not (q_txt and opts):
+                    # Targeted 1-shot clarification formulation from the identified gaps & DB profiles
+                    fmsg, fdt = self._call_llm(
+                        [
+                            {
+                                "role": "system",
+                                "content": f"Return ONLY valid JSON: {{\"question\":\"<concise clarifying question in {lang_name}>\",\"reason\":\"<brief reason>\",\"options\":[{{\"label\":\"<short option>\",\"prompt\":\"<complete unambiguous question>\"}}]}} with 2-4 options grounded in the database profiles.",
+                            },
+                            {
+                                "role": "user",
+                                "content": json.dumps({"question": prompt, "gaps": missing_items, "tables": db_profiles}, ensure_ascii=False),
+                            },
+                        ],
+                        temperature=0.0,
+                        max_tokens=700,
+                        json_mode=True,
+                    )
+                    llm_dt += fdt
+                    try:
+                        fobj = _extract_json_object(fmsg.get("content") or "")
+                        q_txt = str(fobj.get("question") or "").strip()
+                        raw_clar = fobj
+                        opts = [
+                            {"label": str(o.get("label", "")).strip(), "prompt": str(o.get("prompt") or o.get("label", "")).strip()}
+                            for o in (fobj.get("options") or [])[:4]
+                            if isinstance(o, dict) and o.get("label")
+                        ]
+                    except Exception:
+                        pass
+                if q_txt and opts:
+                    reason_txt = str(raw_clar.get("reason") or "").strip()
+                    clar_obj = {"original_prompt": prompt, "question": q_txt, "reason": reason_txt, "options": opts}
+                    steps.append({"phase": "ambiguity", "label": reason_txt or "Requested clarification before executing SQL", "latency_s": round(llm_dt, 2), "status": "warn"})
+                    return {
+                        "mode": "sql",
+                        "model": self.model,
+                        "db_type": self._active_db_mode(),
+                        "answer": q_txt,
+                        "needs_clarification": True,
+                        "clarification": clar_obj,
+                        "sql": "",
+                        "rows": [],
+                        "chart": None,
+                        "attribution": self._build_attribution(
+                            status="clarification_needed",
+                            verified=False,
+                            tables_used=valid_tables[:5],
+                            steps=steps,
+                        ),
+                        "latency_s": round(time.time() - t_start, 2),
+                    }
+
+            sql = _strip_sql_fences(sql_plan.get("sql") or "")
             steps.append({"phase": "llm", "label": f"Generated {dialect.split()[0]} SQL", "latency_s": round(llm_dt, 2), "status": "ok"})
 
             rows, sql_error, sql_repaired = [], None, False
@@ -4122,46 +3992,50 @@ Important rules:
                 },
             ]
 
-            amb = self._detect_chat_ambiguity(prompt, valid_tables, history, lang)
-            if amb:
-                return {
-                    "mode": "agent",
-                    "model": self.model,
-                    "db_type": self._active_db_mode(),
-                    "answer": amb["question"],
-                    "needs_clarification": True,
-                    "clarification": amb,
-                    "sql": None,
-                    "rows": [],
-                    "chart": None,
-                    "tool_trace": [],
-                    "attribution": self._build_attribution(
-                        status="clarification_needed",
-                        verified=False,
-                        tables_used=valid_tables[:5],
-                        steps=[{"phase": "ambiguity", "label": amb["reason"], "status": "warn"}],
-                    ),
-                    "latency_s": round(time.time() - t_start, 2),
-                }
+            db_profiles = self._compact_db_profiles(valid_tables, is_oracle)
+            clar_rule = (
+                "2. The user has already clarified their request; proceed directly to querying and answering without calling ask_clarification again.\n"
+                if (force_execute or clar_ctx)
+                else (
+                    "2. EPISTEMIC CLARIFICATION FIRST: Before running SQL, assess whether the user's question is vague, subjective, or underspecified "
+                    "(e.g., unclear which table to query when multiple exist, subjective cutoffs like 'large'/'expensive'/'best'/'recent'/'بزرگ'/'مهم'/'اخیر', "
+                    "open-ended 'summary'/'analysis'/'گزارش'/'تحلیل', ambiguous column/metric, or missing filter value/chart grouping). "
+                    "Whenever answering faithfully would require guessing, call `ask_clarification` immediately as your FIRST tool call with 2-4 concrete clickable options "
+                    "grounded in the real tables, columns, numeric/date ranges, and sample values below. Do NOT ask if the intent is clear.\n"
+                )
+            )
 
             messages = [
                 {
                     "role": "system",
                     "content": (
-                        f"You are a reliable database analyst agent using {dialect}. "
+                        f"You are a reliable database analyst agent using {dialect}.\n"
                         "Rules:\n"
-                        "1. Use distinct_values_check or range_values_check before filtering on uncertain category/status spellings.\n"
-                        "2. If the user's question is genuinely ambiguous (unclear which table, metric, status value, or grouping they want), call ask_clarification with 2-4 concrete options grounded in real schema/values. Do NOT ask if the intent is clear.\n"
+                        "1. Use distinct_values_check or range_values_check when you need to verify exact value spellings or ranges beyond the profile.\n"
+                        f"{clar_rule}"
                         "3. Always verify facts via execute_sql. If execute_sql returns an error, inspect the error and call execute_sql again with corrected SQL.\n"
                         "4. Ground every number strictly in returned tool rows, and reply concisely in the user's language.\n\n"
-                        f"Schema:\n{schema_ddl}"
+                        f"Schema:\n{schema_ddl}\n\n"
+                        f"Table statistical profiles:\n{json.dumps(db_profiles, ensure_ascii=False)}"
                     ),
                 }
             ]
             for h in history[-6:]:
                 if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
                     messages.append({"role": h["role"], "content": str(h["content"])[:1500]})
-            messages.append({"role": "user", "content": prompt})
+            if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            f"Original question: {clar_ctx.get('original_prompt')}\n"
+                            f"Clarification asked: {clar_ctx.get('question', '')}\n"
+                            f"My clarification: {prompt}"
+                        ),
+                    }
+                )
+            else:
+                messages.append({"role": "user", "content": prompt})
 
             tool_trace = []
             steps = []
