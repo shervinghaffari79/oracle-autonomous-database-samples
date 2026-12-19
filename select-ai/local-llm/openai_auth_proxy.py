@@ -32,6 +32,12 @@ if SCRIPT_DIR not in sys.path:
 
 UPSTREAM_URL = os.environ.get("UPSTREAM_URL", "http://127.0.0.1:11434").rstrip("/")
 UPSTREAM_BACKEND = os.environ.get("UPSTREAM_BACKEND", "ollama").lower()
+_UPSTREAM_HOST = (urllib.parse.urlparse(UPSTREAM_URL).hostname or "").lower()
+_UPSTREAM_OPENER = (
+    urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    if _UPSTREAM_HOST in ("127.0.0.1", "localhost", "::1")
+    else urllib.request.build_opener()
+)
 API_KEY = os.environ.get("API_KEY", "")
 PROXY_HOST = os.environ.get("PROXY_HOST", "127.0.0.1")
 PROXY_PORT = int(os.environ.get("PROXY_PORT", "8000"))
@@ -278,7 +284,7 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
         )
 
         try:
-            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT) as resp:
+            with _UPSTREAM_OPENER.open(req, timeout=REQUEST_TIMEOUT) as resp:
                 status = resp.status
                 ctype = resp.headers.get("Content-Type", "application/json")
                 if is_stream:

@@ -33,6 +33,8 @@ import sqlite3
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 
@@ -3518,6 +3520,13 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         if self.backend == "vllm" and self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
 
+        up_host = (urllib.parse.urlparse(self.upstream_url).hostname or "").lower()
+        opener = (
+            urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            if up_host in ("127.0.0.1", "localhost", "::1")
+            else urllib.request.build_opener()
+        )
+
         def _do_req(body_dict: dict) -> tuple[dict, float]:
             req = urllib.request.Request(
                 f"{self.upstream_url}/v1/chat/completions",
@@ -3526,7 +3535,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 method="POST",
             )
             t0 = time.time()
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with opener.open(req, timeout=180) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             return data, time.time() - t0
 
