@@ -15,6 +15,7 @@ Why this proxy exists:
 Zero third-party dependencies (Python 3 stdlib only).
 """
 
+import base64
 import hmac
 import http.server
 import json
@@ -190,6 +191,10 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
             if method == "POST" and parsed.path == "/api/ui/db/disconnect":
                 self._send_json(200, be.disconnect_oracle())
                 return
+            if method == "POST" and parsed.path == "/api/ui/db/oracle_switch_schema":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                self._send_json(200, be.switch_oracle_schema(payload.get("schema", "")))
+                return
             if method == "POST" and parsed.path == "/api/ui/db/switch":
                 payload = json.loads((body or b"{}").decode("utf-8"))
                 self._send_json(200, be.switch_builtin_db(payload.get("db_id", "")))
@@ -201,6 +206,43 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
                     be.connect_sqlite_file(
                         path=payload.get("path", ""),
                         label=payload.get("label", ""),
+                    ),
+                )
+                return
+            if method == "POST" and parsed.path == "/api/ui/db/upload_file":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                b64 = payload.get("content_base64") or ""
+                if not b64:
+                    raise ValueError("content_base64 is required.")
+                if "," in b64 and b64.lstrip().startswith("data:"):
+                    b64 = b64.split(",", 1)[1]
+                raw_bytes = base64.b64decode(b64)
+                self._send_json(
+                    200,
+                    be.import_data_bytes(
+                        filename=payload.get("filename", "uploaded_data.csv"),
+                        raw_bytes=raw_bytes,
+                        label=payload.get("label", ""),
+                        mode=payload.get("mode", "replace"),
+                        fmt_override=payload.get("format", ""),
+                    ),
+                )
+                return
+            if method == "POST" and parsed.path == "/api/ui/db/import_text":
+                payload = json.loads((body or b"{}").decode("utf-8"))
+                raw_text = payload.get("raw_text") or ""
+                if not raw_text.strip():
+                    raise ValueError("raw_text is required.")
+                fmt = (payload.get("format") or "csv").lower().lstrip(".")
+                fname = payload.get("filename") or f"{payload.get('table_name') or 'pasted_data'}.{fmt}"
+                self._send_json(
+                    200,
+                    be.import_data_bytes(
+                        filename=fname,
+                        raw_bytes=raw_text.encode("utf-8"),
+                        label=payload.get("label", ""),
+                        mode=payload.get("mode", "replace"),
+                        fmt_override=fmt,
                     ),
                 )
                 return

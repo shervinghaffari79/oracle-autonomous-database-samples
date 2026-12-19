@@ -640,8 +640,20 @@
         <select id="ec-label"></select>
       </div>
       <div class="field">
+        <label id="lbl-chart-label2">ستون دسته‌بندی دوم (ضرب دکارتی - اختیاری)</label>
+        <select id="ec-label2"></select>
+      </div>
+    </div>
+    <div class="field-grid">
+      <div class="field">
         <label id="lbl-chart-val">ستون مقدار (Value)</label>
         <select id="ec-value"></select>
+      </div>
+      <div class="field" style="justify-content:flex-end;">
+        <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-weight:600;font-size:12px;margin-top:18px;">
+          <input type="checkbox" id="ec-cartesian" checked style="width:auto;" />
+          <span id="lbl-chart-cartesian">شامل تمام ترکیب‌های ضرب دکارتی (با مقدار صفر)</span>
+        </label>
       </div>
     </div>
     <div class="field-grid">
@@ -706,6 +718,7 @@
         <option value="gte">&gt;=</option>
         <option value="lt">&lt;</option>
         <option value="lte">&lt;=</option>
+        <option value="in">In List / در لیست (با کاما جدا کنید)</option>
       </select>
     </div>
     <div class="field" id="fm-val-wrap">
@@ -731,26 +744,75 @@
   </form>
 </div>
 
-<!-- Connect Database Modal (Built-in / Real Oracle DB / SQLite .db file) -->
+<!-- Connect Database Modal (Built-in / Real Oracle DB / Import File / SQLite .db file) -->
 <div class="modal-bg" id="db-modal">
-  <div class="modal">
-    <h3 id="dbm-title">اتصال و انتخاب پایگاه داده</h3>
-    <p class="sub" id="dbm-sub">به دیتابیس واقعی اوراکل، فایل SQLite یا دیتابیس‌های آماده متصل شوید.</p>
-    <div class="tabs-bar">
+  <div class="modal" style="max-width:560px;">
+    <h3 id="dbm-title">اتصال و انتخاب پایگاه داده یا فایل</h3>
+    <p class="sub" id="dbm-sub">به دیتابیس اوراکل متصل شوید یا فایل‌های CSV، Excel، JSON، XML، SQL و SQLite را بارگذاری کنید.</p>
+    <div class="tabs-bar" style="flex-wrap:wrap;">
       <button type="button" class="tab-btn active" data-dbtab="builtin">Built-in DBs</button>
-      <button type="button" class="tab-btn" data-dbtab="oracle">Oracle Database</button>
-      <button type="button" class="tab-btn" data-dbtab="sqlite">SQLite File (.db)</button>
+      <button type="button" class="tab-btn" data-dbtab="upload">Import File</button>
+      <button type="button" class="tab-btn" data-dbtab="oracle">Oracle DB</button>
+      <button type="button" class="tab-btn" data-dbtab="sqlite">SQLite Path</button>
     </div>
 
     <div id="dbtab-builtin"></div>
 
-    <form id="dbtab-oracle" style="display:none;">
-      <div class="field"><label>Username</label><input id="ora-user" type="text" placeholder="e.g. HR or CORE_APP" required /></div>
-      <div class="field"><label>Password</label><input id="ora-pass" type="password" required /></div>
-      <div class="field"><label>DSN (Host:Port/Service)</label><input id="ora-dsn" type="text" placeholder="192.168.1.50:1521/FREEPDB1" required /></div>
-      <div class="field"><label>Schema Owner (optional)</label><input id="ora-schema" type="text" placeholder="Defaults to Username" /></div>
-      <div class="field"><label>Wallet Directory (optional, mTLS ADB)</label><input id="ora-wallet" type="text" placeholder="C:\oracle\wallet" /></div>
+    <form id="dbtab-upload" style="display:none;">
+      <div id="upload-dropzone" style="border:2px dashed var(--border-strong);border-radius:10px;padding:16px;text-align:center;background:#F8FAFC;cursor:pointer;margin-bottom:10px;">
+        <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Drop file here or click to browse</div>
+        <div style="font-size:11.5px;color:var(--muted);">CSV, TSV, Excel (.xlsx), JSON, JSONL/NDJSON, XML, SQL (.sql), SQLite (.db/.sqlite), Parquet</div>
+        <input id="up-file" type="file" accept=".csv,.tsv,.json,.jsonl,.ndjson,.xlsx,.xml,.sql,.sqlite,.sqlite3,.db,.parquet" style="display:none;" />
+        <div id="up-file-name" style="margin-top:6px;font-size:12px;font-weight:600;color:var(--accent);"></div>
+      </div>
+      <div class="field-grid">
+        <div class="field"><label>Dataset Label (optional)</label><input id="up-label" type="text" placeholder="e.g. Q4 Sales" /></div>
+        <div class="field">
+          <label>Import Mode</label>
+          <select id="up-mode">
+            <option value="replace">Replace current dataset</option>
+            <option value="append">Add as extra table(s) (JOIN ready)</option>
+          </select>
+        </div>
+      </div>
+      <details style="margin-bottom:10px;">
+        <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--soft);">Or paste raw CSV / TSV / JSON / XML / SQL text</summary>
+        <div class="field-grid" style="margin-top:8px;">
+          <div class="field">
+            <label>Format</label>
+            <select id="up-paste-fmt">
+              <option value="csv">CSV</option>
+              <option value="tsv">TSV</option>
+              <option value="json">JSON</option>
+              <option value="jsonl">JSONL</option>
+              <option value="xml">XML</option>
+              <option value="sql">SQL</option>
+            </select>
+          </div>
+          <div class="field"><label>Table Name</label><input id="up-paste-tbl" type="text" value="PASTED_DATA" /></div>
+        </div>
+        <textarea id="up-paste-text" rows="5" style="width:100%;font-family:var(--mono);font-size:11.5px;border:1px solid var(--border-strong);border-radius:6px;padding:8px;direction:ltr;" placeholder="status,unit,amount&#10;Active,Hall A,100&#10;Active,Hall B,200"></textarea>
+      </details>
       <div class="modal-actions">
+        <button type="button" class="btn" onclick="closeModal('db-modal')">Cancel</button>
+        <button type="submit" class="btn primary" id="up-submit-btn">Import &amp; Load</button>
+      </div>
+    </form>
+
+    <form id="dbtab-oracle" style="display:none;">
+      <div class="field-grid">
+        <div class="field"><label>Username</label><input id="ora-user" type="text" placeholder="e.g. HR or CORE_APP" required /></div>
+        <div class="field"><label>Password</label><input id="ora-pass" type="password" required /></div>
+      </div>
+      <div class="field"><label>DSN (Host:Port/Service)</label><input id="ora-dsn" type="text" placeholder="192.168.1.50:1521/FREEPDB1" required /></div>
+      <div class="field-grid">
+        <div class="field"><label>Schema Owner (optional)</label><input id="ora-schema" type="text" placeholder="Defaults to Username" /></div>
+        <div class="field"><label>Wallet Directory (optional, mTLS)</label><input id="ora-wallet" type="text" placeholder="C:\oracle\wallet" /></div>
+      </div>
+      <div class="field"><label>Wallet Password (optional)</label><input id="ora-wallet-pass" type="password" placeholder="Leave blank if auto-login wallet" /></div>
+      <div id="ora-schemas-wrap" style="display:none;margin-bottom:8px;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="ora-disconnect-btn" style="display:none;" onclick="disconnectOracle()">Disconnect</button>
         <button type="button" class="btn" onclick="closeModal('db-modal')">Cancel</button>
         <button type="submit" class="btn primary" id="ora-submit-btn">Connect Oracle</button>
       </div>
@@ -1039,7 +1101,33 @@ async function loadMeta(autoSetLang = false) {
 
   const tables = db.tables || [];
   const tsel = document.getElementById('table-select');
-  tsel.innerHTML = tables.map(tb => `<option value="${esc(tb.name)}">${esc(tb.name)}${tb.rows != null ? ` (${tb.rows})` : ''}</option>`).join('');
+  tsel.innerHTML = tables.map(tb => {
+    const cntLbl = tb.rows != null ? ` (${tb.rows_approx ? '~' : ''}${tb.rows})` : '';
+    return `<option value="${esc(tb.name)}">${esc(tb.name)}${cntLbl}</option>`;
+  }).join('');
+
+  // Toggle Oracle disconnect button & schema chips if connected to Oracle
+  const discBtn = document.getElementById('ora-disconnect-btn');
+  if (discBtn) discBtn.style.display = db.db_type === 'oracle' ? 'inline-flex' : 'none';
+  renderOracleSchemaChips(db.available_schemas || []);
+
+  if (!tables.length) {
+    state.table = '';
+    state.lastResult = null;
+    if (db.db_type === 'oracle') {
+      const sugg = (db.available_schemas && db.available_schemas.length)
+        ? (state.lang === 'fa' ? ` اسکیماهای دارای جدول: ${db.available_schemas.slice(0, 8).join(', ')}` : ` Available schemas with tables: ${db.available_schemas.slice(0, 8).join(', ')}`)
+        : '';
+      state.aiBanner = {
+        text: (state.lang === 'fa'
+          ? `اتصال به اوراکل برقرار شد، اما اسکیما «${db.owner}» هیچ جدول قابل دسترسی ندارد.`
+          : `Connected to Oracle, but schema "${db.owner}" has 0 accessible tables.`) + sugg,
+        isError: true,
+      };
+    }
+    renderAll();
+    return;
+  }
 
   if (!state.table || !tables.some(tb => tb.name === state.table)) {
     state.table = db.default_table || (tables[0] && tables[0].name) || '';
@@ -1071,30 +1159,35 @@ async function resetReport(clearSearch = true) {
 }
 
 async function fetchReport() {
-  if (!state.table) return;
+  if (!state.table) { renderAll(); return; }
   const rowSearch = (state.searchMode !== 'ai' && state.searchText.trim())
     ? { column: state.searchMode.startsWith('col:') ? state.searchMode.slice(4) : '', query: state.searchText.trim() }
     : null;
 
-  const res = await apiFetch('/api/ui/report/query', {
-    method: 'POST',
-    body: JSON.stringify({
-      table: state.table,
-      lang: state.lang,
-      filters: state.filters,
-      row_search: rowSearch,
-      sort_by: state.sortBy,
-      sort_dir: state.sortDir,
-      visible_columns: state.visibleColumns,
-      page: state.page,
-      page_size: state.pageSize,
-      chart_config: state.chartConfig,
-      custom_sql: state.customSql,
-    })
-  });
-  state.lastResult = res;
-  state.filters = res.filters || [];
-  if (!state.visibleColumns.length && res.visible_columns) state.visibleColumns = res.visible_columns;
+  try {
+    const res = await apiFetch('/api/ui/report/query', {
+      method: 'POST',
+      body: JSON.stringify({
+        table: state.table,
+        lang: state.lang,
+        filters: state.filters,
+        row_search: rowSearch,
+        sort_by: state.sortBy,
+        sort_dir: state.sortDir,
+        visible_columns: state.visibleColumns,
+        page: state.page,
+        page_size: state.pageSize,
+        chart_config: state.chartConfig,
+        custom_sql: state.customSql,
+      })
+    });
+    state.lastResult = res;
+    state.filters = res.filters || [];
+    if (!state.visibleColumns.length && res.visible_columns) state.visibleColumns = res.visible_columns;
+  } catch (ex) {
+    state.lastResult = { table: state.table, columns: [], visible_columns: [], rows: [], total_rows: 0, page: 1, total_pages: 1 };
+    state.aiBanner = { text: 'DB Query Error: ' + ex.message, isError: true };
+  }
   renderAll();
 }
 
@@ -1393,6 +1486,15 @@ function renderWorkspace() {
   const body = document.getElementById('workspace-body');
   const res = state.lastResult;
   if (!res) {
+    const db = state.meta && state.meta.database;
+    if (db && !(db.tables || []).length) {
+      const schemas = db.available_schemas || [];
+      body.innerHTML = `<div class="empty-state" style="flex-direction:column;gap:10px;">
+        <div><strong>${esc(state.lang === 'fa' ? 'جدولی در این اسکیما یافت نشد.' : 'No accessible tables found in this schema.')}</strong></div>
+        ${schemas.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;">${schemas.slice(0, 10).map(s => `<button type="button" class="btn sm" onclick="switchOracleSchema('${esc(s)}')">${esc(s)}</button>`).join('')}</div>` : ''}
+      </div>`;
+      return;
+    }
     body.innerHTML = `<div class="empty-state"><span class="spinner"></span></div>`;
     return;
   }
@@ -1400,6 +1502,10 @@ function renderWorkspace() {
   if (state.view === 'chart' && res.chart) {
     const ch = res.chart;
     const hasExtra = Array.isArray(ch.extra_values) && ch.extra_values.some(Boolean);
+    const hasMatrix = Array.isArray(ch.matrix_rows) && ch.matrix_rows.length && Array.isArray(ch.group_columns) && ch.group_columns.length >= 2;
+    const cartBadge = ch.cartesian_formula
+      ? `<span class="attr-chip" style="background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE;">${esc(state.lang === 'fa' ? 'ضرب دکارتی: ' : 'Cartesian: ')}${esc(ch.cartesian_formula)}</span>`
+      : '';
     body.innerHTML = `
       <div class="chart-view">
         <div class="chart-topbar">
@@ -1409,6 +1515,7 @@ function renderWorkspace() {
               ${esc(t('editChart'))}
             </button>
             <span class="chart-title-txt">${esc(ch.title)}</span>
+            ${cartBadge}
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <select class="ir-select" style="height:32px;min-width:130px;" onchange="quickSwitchChartType(this.value)">
@@ -1418,9 +1525,21 @@ function renderWorkspace() {
                 ['radar', 'Radar'], ['scatter', 'Scatter'], ['bubble', 'Bubble']
               ].map(([v, l]) => `<option value="${v}" ${ch.type === v ? 'selected' : ''}>${l}</option>`).join('')}
             </select>
-            <button type="button" class="btn sm" onclick="resizeChart(-50)">-</button>
-            <button type="button" class="btn sm" onclick="resizeChart(50)">+</button>
-            <button type="button" class="btn sm" onclick="exportChartPng()">PNG</button>
+            <button type="button" class="btn sm" onclick="resizeChart(-50)" title="Smaller">-</button>
+            <button type="button" class="btn sm" onclick="resizeChart(50)" title="Larger">+</button>
+            <select id="export-fmt-sel" class="ir-select" style="height:30px;min-width:74px;font-size:12px;" title="Image Format">
+              <option value="png">PNG</option>
+              <option value="jpeg">JPEG</option>
+              <option value="webp">WebP</option>
+              <option value="svg">SVG</option>
+            </select>
+            <select id="export-scale-sel" class="ir-select" style="height:30px;min-width:54px;font-size:12px;" title="Export Resolution">
+              <option value="1">1x</option>
+              <option value="2" selected>2x</option>
+              <option value="3">3x</option>
+            </select>
+            <button type="button" class="btn sm primary" onclick="exportChartSelected()">${esc(state.lang === 'fa' ? 'دانلود تصویر' : 'Export')}</button>
+            <button type="button" class="btn sm" onclick="copyChartImage()" title="${esc(state.lang === 'fa' ? 'کپی تصویر' : 'Copy Image')}">${esc(state.lang === 'fa' ? 'کپی' : 'Copy')}</button>
             <button type="button" class="btn sm" onclick="exportJson()">JSON</button>
           </div>
         </div>
@@ -1428,24 +1547,38 @@ function renderWorkspace() {
           <canvas id="report-chart-canvas" height="${state.chartHeight}"></canvas>
         </div>
         <div class="chart-breakdown">
-          <div class="chart-breakdown-hdr">${esc(t('breakdownHdr'))}</div>
+          <div class="chart-breakdown-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>${esc(t('breakdownHdr'))} (${hasMatrix ? ch.matrix_rows.length : ch.labels.length})</span>
+            ${cartBadge}
+          </div>
           <div class="grid-wrap">
             <table class="ir-table">
               <thead>
                 <tr>
-                  <th>${esc(ch.x_key || ch.label_key)}</th>
+                  ${hasMatrix
+                    ? ch.group_columns.map((gc, gi) => `<th>${esc((ch.group_labels && ch.group_labels[gi]) || gc)}</th>`).join('')
+                    : `<th>${esc(ch.x_key || ch.label_key)}</th>`
+                  }
                   <th>${esc(ch.y_key || ch.value_key)}</th>
-                  ${hasExtra ? `<th>${esc(ch.extra_label || ch.extra_column)}</th>` : ''}
+                  ${(!hasMatrix && hasExtra) ? `<th>${esc(ch.extra_label || ch.extra_column)}</th>` : ''}
                 </tr>
               </thead>
               <tbody>
-                ${ch.labels.map((lbl, i) => `
-                  <tr>
-                    <td><strong>${esc(lbl)}</strong></td>
-                    <td>${esc(ch.values[i])}</td>
-                    ${hasExtra ? `<td>${esc(ch.extra_values[i] || '—')}</td>` : ''}
-                  </tr>
-                `).join('')}
+                ${hasMatrix
+                  ? ch.matrix_rows.map(mr => `
+                    <tr>
+                      ${ch.group_columns.map(gc => `<td><strong>${esc(mr[gc])}</strong></td>`).join('')}
+                      <td>${esc(mr.VALUE)}</td>
+                    </tr>
+                  `).join('')
+                  : ch.labels.map((lbl, i) => `
+                    <tr>
+                      <td><strong>${esc(lbl)}</strong></td>
+                      <td>${esc(ch.values[i])}</td>
+                      ${hasExtra ? `<td>${esc(ch.extra_values[i] || '—')}</td>` : ''}
+                    </tr>
+                  `).join('')
+                }
               </tbody>
             </table>
           </div>
@@ -1649,6 +1782,14 @@ function openEditChartModal() {
   document.getElementById('ec-label').innerHTML = optsHtml;
   document.getElementById('ec-label').value = cfg.label_column || (cols[0] && cols[0].name) || '';
 
+  const lbl2El = document.getElementById('ec-label2');
+  if (lbl2El) {
+    lbl2El.innerHTML = `<option value="">${esc(t('extraColNone'))}</option>` + optsHtml;
+    lbl2El.value = cfg.secondary_label_column || '';
+  }
+  const cartEl = document.getElementById('ec-cartesian');
+  if (cartEl) cartEl.checked = cfg.cartesian_product !== false;
+
   document.getElementById('ec-value').innerHTML = `<option value="*">${esc(t('countOpt'))}</option>` + numHtml;
   document.getElementById('ec-value').value = cfg.value_column || '*';
 
@@ -1681,6 +1822,8 @@ document.getElementById('chart-form').addEventListener('submit', async e => {
     type: document.getElementById('ec-type').value,
     aggregation: document.getElementById('ec-agg').value,
     label_column: document.getElementById('ec-label').value,
+    secondary_label_column: (document.getElementById('ec-label2') && document.getElementById('ec-label2').value) || '',
+    cartesian_product: document.getElementById('ec-cartesian') ? document.getElementById('ec-cartesian').checked : true,
     value_column: document.getElementById('ec-value').value,
     extra_column: document.getElementById('ec-extra').value,
     sort_by: document.getElementById('ec-sort').value,
@@ -1767,16 +1910,122 @@ async function switchBuiltinDb(dbId) {
   }
 }
 
+function renderOracleSchemaChips(schemas) {
+  const wrap = document.getElementById('ora-schemas-wrap');
+  if (!wrap) return;
+  if (!schemas || !schemas.length) { wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+  wrap.style.display = 'block';
+  wrap.innerHTML = `<div style="font-size:11.5px;font-weight:600;color:var(--soft);margin-bottom:4px;">Accessible schemas with tables:</div>
+    <div style="display:flex;flex-wrap:wrap;gap:5px;">${schemas.slice(0, 12).map(s => `<button type="button" class="btn sm" onclick="switchOracleSchema('${esc(s)}')">${esc(s)}</button>`).join('')}</div>`;
+}
+
+async function switchOracleSchema(schemaName) {
+  const msg = document.getElementById('db-msg');
+  try {
+    const res = await apiFetch('/api/ui/db/oracle_switch_schema', { method: 'POST', body: JSON.stringify({ schema: schemaName }) });
+    document.getElementById('ora-schema').value = schemaName;
+    if (msg) { msg.textContent = `Switched to schema ${res.owner} (${res.table_count} tables).`; msg.className = 'modal-msg ok'; }
+    state.table = '';
+    await loadMeta(false);
+    closeModal('db-modal');
+  } catch (ex) {
+    if (msg) { msg.textContent = ex.message; msg.className = 'modal-msg err'; }
+  }
+}
+
+async function disconnectOracle() {
+  const msg = document.getElementById('db-msg');
+  try {
+    await apiFetch('/api/ui/db/disconnect', { method: 'POST', body: '{}' });
+    state.table = '';
+    await loadMeta(false);
+    closeModal('db-modal');
+  } catch (ex) {
+    if (msg) { msg.textContent = ex.message; msg.className = 'modal-msg err'; }
+  }
+}
+
 document.querySelectorAll('[data-dbtab]').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-dbtab]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     const tab = btn.dataset.dbtab;
     document.getElementById('dbtab-builtin').style.display = tab === 'builtin' ? 'block' : 'none';
+    document.getElementById('dbtab-upload').style.display = tab === 'upload' ? 'block' : 'none';
     document.getElementById('dbtab-oracle').style.display = tab === 'oracle' ? 'block' : 'none';
     document.getElementById('dbtab-sqlite').style.display = tab === 'sqlite' ? 'block' : 'none';
     document.getElementById('db-msg').className = 'modal-msg';
   });
+});
+
+// Drag & drop + click file upload wiring
+let _selectedUploadFile = null;
+(function initUploadZone() {
+  const dz = document.getElementById('upload-dropzone');
+  const inp = document.getElementById('up-file');
+  const nm = document.getElementById('up-file-name');
+  if (!dz || !inp) return;
+  const pick = f => {
+    _selectedUploadFile = f || null;
+    nm.textContent = f ? `${f.name} (${(f.size / 1024).toFixed(1)} KB)` : '';
+  };
+  dz.addEventListener('click', () => inp.click());
+  inp.addEventListener('change', () => pick(inp.files && inp.files[0]));
+  dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; dz.style.background = '#EFF6FF'; });
+  dz.addEventListener('dragleave', () => { dz.style.borderColor = 'var(--border-strong)'; dz.style.background = '#F8FAFC'; });
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.style.borderColor = 'var(--border-strong)'; dz.style.background = '#F8FAFC';
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]);
+  });
+})();
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ''));
+    fr.onerror = () => reject(new Error('Failed to read file.'));
+    fr.readAsDataURL(file);
+  });
+}
+
+document.getElementById('dbtab-upload').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = document.getElementById('up-submit-btn');
+  const msg = document.getElementById('db-msg');
+  const label = document.getElementById('up-label').value.trim();
+  const mode = document.getElementById('up-mode').value;
+  const pasteText = document.getElementById('up-paste-text').value;
+  btn.disabled = true; msg.className = 'modal-msg';
+  try {
+    let res;
+    if (_selectedUploadFile) {
+      const b64 = await readFileAsBase64(_selectedUploadFile);
+      res = await apiFetch('/api/ui/db/upload_file', {
+        method: 'POST',
+        body: JSON.stringify({ filename: _selectedUploadFile.name, content_base64: b64, label, mode }),
+      });
+    } else if (pasteText.trim()) {
+      const fmt = document.getElementById('up-paste-fmt').value;
+      const tbl = document.getElementById('up-paste-tbl').value.trim() || 'PASTED_DATA';
+      res = await apiFetch('/api/ui/db/import_text', {
+        method: 'POST',
+        body: JSON.stringify({ raw_text: pasteText, format: fmt, table_name: tbl, label, mode }),
+      });
+    } else {
+      throw new Error('Select a file or paste CSV/JSON/XML/SQL text first.');
+    }
+    msg.textContent = `Imported ${res.imported_tables.join(', ')} (${res.table_count} table(s) active).`;
+    msg.className = 'modal-msg ok';
+    _selectedUploadFile = null;
+    document.getElementById('up-file-name').textContent = '';
+    document.getElementById('up-paste-text').value = '';
+    state.table = res.imported_tables[0] || '';
+    await loadMeta(false);
+    setTimeout(() => closeModal('db-modal'), 650);
+  } catch (ex) {
+    msg.textContent = ex.message; msg.className = 'modal-msg err';
+  } finally { btn.disabled = false; }
 });
 
 document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
@@ -1793,13 +2042,23 @@ document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
         dsn: document.getElementById('ora-dsn').value,
         schema: document.getElementById('ora-schema').value,
         wallet_dir: document.getElementById('ora-wallet').value,
+        wallet_password: document.getElementById('ora-wallet-pass').value,
       })
     });
-    msg.textContent = `Connected to Oracle schema ${res.owner} (${res.table_count} tables).`;
-    msg.className = 'modal-msg ok';
-    state.table = '';
-    await loadMeta(false);
-    setTimeout(() => closeModal('db-modal'), 700);
+    if (res.warning) {
+      msg.textContent = res.warning;
+      msg.className = 'modal-msg err';
+      renderOracleSchemaChips(res.available_schemas || []);
+      state.table = '';
+      await loadMeta(false);
+    } else {
+      msg.textContent = `Connected to Oracle ${res.version || ''} schema ${res.owner} (${res.table_count} tables).`;
+      msg.className = 'modal-msg ok';
+      renderOracleSchemaChips([]);
+      state.table = '';
+      await loadMeta(false);
+      setTimeout(() => closeModal('db-modal'), 700);
+    }
   } catch (ex) {
     msg.textContent = ex.message; msg.className = 'modal-msg err';
   } finally { btn.disabled = false; }
@@ -1856,25 +2115,129 @@ function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct) {
   });
 }
 
-function drawChart(id, chart, height) {
-  const canvas = document.getElementById(id);
-  if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(Math.min(canvas.parentElement.clientWidth - 24, 960), 340);
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
-  canvas.style.width = width + 'px';
-  canvas.style.height = height + 'px';
+function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = false) {
+  const titlePad = includeTitle && chart.title ? 34 : 0;
+  const totalH = height + titlePad;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(totalH * scale);
+  if (!includeTitle) {
+    canvas.style.width = width + 'px';
+    canvas.style.height = totalH + 'px';
+  }
   const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, width, height);
+  ctx.fillRect(0, 0, width, totalH);
+  if (titlePad > 0) {
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 15px "Segoe UI", Tahoma, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(chart.title), width / 2, 23);
+    ctx.translate(0, titlePad);
+  }
 
   const labels = chart.labels || [];
   const values = (chart.values || []).map(v => Number(v) || 0);
   const extras = chart.extra_values || [];
+  const series = Array.isArray(chart.series) && chart.series.length > 1 ? chart.series : null;
+  const pLabels = Array.isArray(chart.primary_labels) && chart.primary_labels.length ? chart.primary_labels : labels;
   if (!labels.length) return;
   const type = chart.type === 'donut' ? 'doughnut' : (chart.type || 'bar');
+
+  // Grouped multi-series Bar / HorizontalBar / Line rendering for 2D Cartesian product charts
+  if (series && (type === 'bar' || type === 'horizontalBar' || type === 'line')) {
+    const allVals = series.flatMap(s => (s.values || []).map(v => Number(v) || 0));
+    const maxV = Math.max(...allVals, 1) * 1.18;
+    const legH = 26;
+    ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif';
+    let lx = 24;
+    series.forEach((s, si) => {
+      ctx.fillStyle = PALETTE[si % PALETTE.length];
+      ctx.fillRect(lx, 6, 11, 11);
+      ctx.fillStyle = '#0F172A';
+      ctx.textAlign = 'left';
+      const sname = String(s.name).slice(0, 22);
+      ctx.fillText(sname, lx + 15, 16);
+      lx += Math.max(85, ctx.measureText(sname).width + 32);
+    });
+
+    if (type === 'horizontalBar') {
+      const padL = 135, padR = 54, padT = legH + 8, padB = 28, pW = width - padL - padR, pH = height - padT - padB;
+      ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+      for (let i = 0; i <= 4; i++) {
+        const x = padL + (pW * i) / 4;
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
+        ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), x, padT + pH + 16);
+      }
+      const gSlot = pH / pLabels.length, subH = Math.min(22, (gSlot * 0.78) / series.length);
+      pLabels.forEach((pl, pi) => {
+        const gy = padT + pi * gSlot;
+        ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'right';
+        ctx.fillText(String(pl).slice(0, 18), padL - 10, gy + gSlot / 2 + 4);
+        series.forEach((s, si) => {
+          const val = Number((s.values || [])[pi] || 0);
+          const y = gy + (gSlot - subH * series.length) / 2 + si * subH;
+          const w = (Math.max(val, 0) / maxV) * pW;
+          ctx.fillStyle = PALETTE[si % PALETTE.length];
+          ctx.beginPath(); ctx.roundRect(padL, y, Math.max(w, val === 0 ? 1 : 0), Math.max(subH - 2, 4), [0, 4, 4, 0]); ctx.fill();
+          ctx.fillStyle = '#0F172A'; ctx.font = '600 10.5px sans-serif'; ctx.textAlign = 'left';
+          ctx.fillText(String(val), padL + w + 6, y + subH / 2 + 3);
+        });
+      });
+      return;
+    }
+
+    const padL = 56, padR = 24, padT = legH + 12, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    ctx.strokeStyle = '#E2E8F0'; ctx.fillStyle = '#64748B'; ctx.font = '11px sans-serif'; ctx.textAlign = 'right';
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + pH - (pH * i) / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
+      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
+    }
+
+    if (type === 'line') {
+      series.forEach((s, si) => {
+        const col = PALETTE[si % PALETTE.length];
+        const pts = pLabels.map((pl, pi) => {
+          const val = Number((s.values || [])[pi] || 0);
+          return { x: padL + (pLabels.length > 1 ? (pW * pi) / (pLabels.length - 1) : pW / 2), y: padT + pH - (Math.max(val, 0) / maxV) * pH, val };
+        });
+        ctx.beginPath(); pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+        ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.stroke();
+        pts.forEach(p => {
+          ctx.beginPath(); ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+          ctx.fillStyle = '#0F172A'; ctx.font = '600 10.5px sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(String(p.val), p.x, p.y - 8);
+        });
+      });
+      pLabels.forEach((pl, pi) => {
+        const x = padL + (pLabels.length > 1 ? (pW * pi) / (pLabels.length - 1) : pW / 2);
+        ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(String(pl).slice(0, 16), x, padT + pH + 18);
+      });
+      return;
+    }
+
+    // Grouped vertical bars
+    const gSlot = pW / pLabels.length, groupW = gSlot * 0.72, barW = Math.min(48, (groupW / series.length) - 4);
+    const totalGroupW = barW * series.length + 4 * (series.length - 1);
+    pLabels.forEach((pl, pi) => {
+      const gx = padL + pi * gSlot + (gSlot - totalGroupW) / 2;
+      series.forEach((s, si) => {
+        const val = Number((s.values || [])[pi] || 0);
+        const h = (Math.max(val, 0) / maxV) * pH;
+        const x = gx + si * (barW + 4);
+        const y = padT + pH - h;
+        ctx.fillStyle = PALETTE[si % PALETTE.length];
+        ctx.beginPath(); ctx.roundRect(x, y, Math.max(barW, 4), Math.max(h, val === 0 ? 1 : 0), [4, 4, 0, 0]); ctx.fill();
+        ctx.fillStyle = '#0F172A'; ctx.font = '700 11px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(String(val), x + barW / 2, y - 6);
+      });
+      ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(pl).slice(0, 18), padL + pi * gSlot + gSlot / 2, padT + pH + 18);
+    });
+    return;
+  }
 
   if (type === 'pie' || type === 'doughnut') {
     const total = values.reduce((a, b) => a + Math.max(b, 0), 0) || 1;
@@ -2055,14 +2418,282 @@ function drawChart(id, chart, height) {
   }
 }
 
-/* ---------------- EXPORTS ---------------- */
-function exportChartPng() {
-  const c = document.getElementById('report-chart-canvas');
-  if (!c) return;
+function drawChart(id, chart, height) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(Math.min(canvas.parentElement.clientWidth - 24, 960), 340);
+  drawChartOnCanvas(canvas, chart, width, height, dpr, false);
+}
+
+/* ---------------- MULTI-FORMAT EXPORTS (PNG / JPEG / WebP / SVG / Copy / JSON / CSV) ---------------- */
+function svgEsc(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function buildChartSvg(chart, width, height) {
+  const labels = chart.labels || [];
+  const values = (chart.values || []).map(v => Number(v) || 0);
+  const extras = chart.extra_values || [];
+  const series = Array.isArray(chart.series) && chart.series.length > 1 ? chart.series : null;
+  const pLabels = Array.isArray(chart.primary_labels) && chart.primary_labels.length ? chart.primary_labels : labels;
+  const type = chart.type === 'donut' ? 'doughnut' : (chart.type || 'bar');
+  const titlePad = chart.title ? 34 : 0;
+  const totalH = height + titlePad;
+  const els = [];
+  els.push(`<rect x="0" y="0" width="${width}" height="${totalH}" fill="#FFFFFF"/>`);
+  if (titlePad > 0) {
+    els.push(`<text x="${width / 2}" y="23" text-anchor="middle" font-family="Segoe UI, Tahoma, sans-serif" font-size="15" font-weight="700" fill="#0F172A">${svgEsc(chart.title)}</text>`);
+  }
+  els.push(`<g transform="translate(0,${titlePad})">`);
+
+  const addLegend = (lx, cy, total, pct) => {
+    const lineH = extras.some(Boolean) ? 32 : 22;
+    const sy = Math.max(24, cy - (labels.length * lineH) / 2);
+    labels.forEach((lbl, i) => {
+      const ly = sy + i * lineH;
+      if (ly > height - 10) return;
+      const p = pct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
+      els.push(`<rect x="${lx}" y="${ly - 10}" width="11" height="11" fill="${PALETTE[i % PALETTE.length]}"/>`);
+      els.push(`<text x="${lx + 16}" y="${ly}" font-family="Segoe UI, Tahoma, sans-serif" font-size="12" font-weight="600" fill="#0F172A">${svgEsc(String(lbl).slice(0, 20))} - ${values[i]}${svgEsc(p)}</text>`);
+      if (extras[i]) els.push(`<text x="${lx + 16}" y="${ly + 14}" font-family="Segoe UI, Tahoma, sans-serif" font-size="11" fill="#64748B">${svgEsc(String(extras[i]).slice(0, 36))}</text>`);
+    });
+  };
+
+  if (series && (type === 'bar' || type === 'horizontalBar' || type === 'line')) {
+    const maxV = Math.max(...series.flatMap(s => (s.values || []).map(v => Number(v) || 0)), 1) * 1.18;
+    let lx = 24;
+    series.forEach((s, si) => {
+      els.push(`<rect x="${lx}" y="6" width="11" height="11" fill="${PALETTE[si % PALETTE.length]}"/>`);
+      els.push(`<text x="${lx + 15}" y="16" font-family="Segoe UI, Tahoma, sans-serif" font-size="11.5" font-weight="600" fill="#0F172A">${svgEsc(s.name)}</text>`);
+      lx += Math.max(95, String(s.name).length * 7 + 34);
+    });
+    const padL = type === 'horizontalBar' ? 135 : 56, padR = type === 'horizontalBar' ? 54 : 24, padT = 38, padB = 46;
+    const pW = width - padL - padR, pH = height - padT - padB;
+    for (let i = 0; i <= 4; i++) {
+      if (type === 'horizontalBar') {
+        const x = padL + (pW * i) / 4;
+        els.push(`<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + pH}" stroke="#E2E8F0"/>`);
+        els.push(`<text x="${x}" y="${padT + pH + 16}" text-anchor="middle" font-size="11" fill="#64748B">${((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1)}</text>`);
+      } else {
+        const y = padT + pH - (pH * i) / 4;
+        els.push(`<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#E2E8F0"/>`);
+        els.push(`<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#64748B">${((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1)}</text>`);
+      }
+    }
+    if (type === 'horizontalBar') {
+      const gSlot = pH / pLabels.length, subH = Math.min(22, (gSlot * 0.78) / series.length);
+      pLabels.forEach((pl, pi) => {
+        const gy = padT + pi * gSlot;
+        els.push(`<text x="${padL - 10}" y="${gy + gSlot / 2 + 4}" text-anchor="end" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(pl)}</text>`);
+        series.forEach((s, si) => {
+          const val = Number((s.values || [])[pi] || 0), y = gy + (gSlot - subH * series.length) / 2 + si * subH, w = (Math.max(val, 0) / maxV) * pW;
+          els.push(`<rect x="${padL}" y="${y}" width="${Math.max(w, 1)}" height="${Math.max(subH - 2, 4)}" rx="3" fill="${PALETTE[si % PALETTE.length]}"/>`);
+          els.push(`<text x="${padL + w + 6}" y="${y + subH / 2 + 3}" font-size="10.5" fill="#0F172A">${val}</text>`);
+        });
+      });
+    } else if (type === 'line') {
+      series.forEach((s, si) => {
+        const col = PALETTE[si % PALETTE.length];
+        const pts = pLabels.map((_, pi) => {
+          const val = Number((s.values || [])[pi] || 0);
+          return [padL + (pLabels.length > 1 ? (pW * pi) / (pLabels.length - 1) : pW / 2), padT + pH - (Math.max(val, 0) / maxV) * pH, val];
+        });
+        els.push(`<polyline fill="none" stroke="${col}" stroke-width="2.4" points="${pts.map(p => `${p[0]},${p[1]}`).join(' ')}"/>`);
+        pts.forEach(p => {
+          els.push(`<circle cx="${p[0]}" cy="${p[1]}" r="4.2" fill="${col}"/>`);
+          els.push(`<text x="${p[0]}" y="${p[1] - 8}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0F172A">${p[2]}</text>`);
+        });
+      });
+      pLabels.forEach((pl, pi) => {
+        const x = padL + (pLabels.length > 1 ? (pW * pi) / (pLabels.length - 1) : pW / 2);
+        els.push(`<text x="${x}" y="${padT + pH + 18}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(pl)}</text>`);
+      });
+    } else {
+      const gSlot = pW / pLabels.length, barW = Math.min(48, (gSlot * 0.72) / series.length - 4);
+      const tgw = barW * series.length + 4 * (series.length - 1);
+      pLabels.forEach((pl, pi) => {
+        const gx = padL + pi * gSlot + (gSlot - tgw) / 2;
+        series.forEach((s, si) => {
+          const val = Number((s.values || [])[pi] || 0), h = (Math.max(val, 0) / maxV) * pH, x = gx + si * (barW + 4), y = padT + pH - h;
+          els.push(`<rect x="${x}" y="${y}" width="${Math.max(barW, 4)}" height="${Math.max(h, 1)}" rx="3" fill="${PALETTE[si % PALETTE.length]}"/>`);
+          els.push(`<text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#0F172A">${val}</text>`);
+        });
+        els.push(`<text x="${padL + pi * gSlot + gSlot / 2}" y="${padT + pH + 18}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(pl)}</text>`);
+      });
+    }
+  } else if (type === 'pie' || type === 'doughnut') {
+    const total = values.reduce((a, b) => a + Math.max(b, 0), 0) || 1;
+    const hasLeg = width > 560 && (labels.length > 3 || extras.some(Boolean));
+    const cx = hasLeg ? Math.min(width * 0.34, height * 0.56) : width / 2, cy = height / 2;
+    const rOut = Math.min(cx - 20, height * 0.43), rIn = type === 'doughnut' ? rOut * 0.52 : 0;
+    let a = -Math.PI / 2;
+    values.forEach((v, i) => {
+      const s = (Math.max(v, 0) / total) * Math.PI * 2;
+      if (s <= 0) return;
+      const a1 = a + Math.min(s, Math.PI * 2 - 0.0001), large = s > Math.PI ? 1 : 0;
+      const x0 = cx + Math.cos(a) * rOut, y0 = cy + Math.sin(a) * rOut, x1 = cx + Math.cos(a1) * rOut, y1 = cy + Math.sin(a1) * rOut;
+      let d;
+      if (rIn > 0) {
+        const ix0 = cx + Math.cos(a1) * rIn, iy0 = cy + Math.sin(a1) * rIn, ix1 = cx + Math.cos(a) * rIn, iy1 = cy + Math.sin(a) * rIn;
+        d = `M ${x0} ${y0} A ${rOut} ${rOut} 0 ${large} 1 ${x1} ${y1} L ${ix0} ${iy0} A ${rIn} ${rIn} 0 ${large} 0 ${ix1} ${iy1} Z`;
+      } else {
+        d = `M ${cx} ${cy} L ${x0} ${y0} A ${rOut} ${rOut} 0 ${large} 1 ${x1} ${y1} Z`;
+      }
+      els.push(`<path d="${d}" fill="${PALETTE[i % PALETTE.length]}" stroke="#FFFFFF" stroke-width="2"/>`);
+      if (s > 0.32 && rIn === 0) {
+        const mid = a + s / 2;
+        els.push(`<text x="${cx + Math.cos(mid) * rOut * 0.58}" y="${cy + Math.sin(mid) * rOut * 0.58 + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">${svgEsc(String(labels[i]).slice(0, 14))} - ${v}</text>`);
+      }
+      a += s;
+    });
+    if (rIn > 0) {
+      els.push(`<text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="12" font-weight="600" fill="#64748B">${svgEsc(t('totalLbl'))}</text>`);
+      els.push(`<text x="${cx}" y="${cy + 15}" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">${svgEsc(total.toLocaleString(undefined, { maximumFractionDigits: 2 }))}</text>`);
+    }
+    if (hasLeg) addLegend(cx + rOut + 28, cy, total, true);
+  } else if (type === 'polarArea') {
+    const maxV = Math.max(...values.map(v => Math.max(v, 0)), 1);
+    const cx = Math.min(width * 0.34, height * 0.56), cy = height / 2, maxR = Math.min(cx - 22, height * 0.42);
+    for (let r = 1; r <= 4; r++) els.push(`<circle cx="${cx}" cy="${cy}" r="${(maxR * r) / 4}" fill="none" stroke="#E2E8F0"/>`);
+    const step = (Math.PI * 2) / labels.length;
+    values.forEach((v, i) => {
+      const r = (Math.max(v, 0) / maxV) * maxR, a0 = -Math.PI / 2 + i * step, a1 = a0 + step;
+      const d = `M ${cx} ${cy} L ${cx + Math.cos(a0) * r} ${cy + Math.sin(a0) * r} A ${r} ${r} 0 ${step > Math.PI ? 1 : 0} 1 ${cx + Math.cos(a1) * r} ${cy + Math.sin(a1) * r} Z`;
+      els.push(`<path d="${d}" fill="${PALETTE[i % PALETTE.length]}" fill-opacity="0.78" stroke="#FFFFFF" stroke-width="2"/>`);
+    });
+    addLegend(cx + maxR + 28, cy, 1, false);
+  } else if (type === 'radar') {
+    const n = labels.length, maxV = Math.max(...values.map(v => Math.max(v, 0)), 1) * 1.1;
+    const cx = width / 2, cy = height / 2 + 4, maxR = Math.min(width * 0.35, height * 0.38);
+    for (let ring = 1; ring <= 4; ring++) {
+      const rr = (maxR * ring) / 4;
+      const pts = labels.map((_, i) => { const a = -Math.PI / 2 + (i * Math.PI * 2) / n; return `${cx + Math.cos(a) * rr},${cy + Math.sin(a) * rr}`; }).join(' ');
+      els.push(`<polygon points="${pts}" fill="none" stroke="#E2E8F0"/>`);
+    }
+    labels.forEach((lbl, i) => {
+      const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
+      els.push(`<line x1="${cx}" y1="${cy}" x2="${cx + Math.cos(a) * maxR}" y2="${cy + Math.sin(a) * maxR}" stroke="#E2E8F0"/>`);
+      const anc = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : (Math.cos(a) > 0 ? 'start' : 'end');
+      els.push(`<text x="${cx + Math.cos(a) * (maxR + 18)}" y="${cy + Math.sin(a) * (maxR + 16) + 4}" text-anchor="${anc}" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(String(lbl).slice(0, 14))} (${values[i]})</text>`);
+    });
+    const dpts = values.map((v, i) => { const a = -Math.PI / 2 + (i * Math.PI * 2) / n, r = (Math.max(v, 0) / maxV) * maxR; return `${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`; }).join(' ');
+    els.push(`<polygon points="${dpts}" fill="#1D6FA5" fill-opacity="0.24" stroke="#1D6FA5" stroke-width="2.4"/>`);
+  } else if (type === 'horizontalBar') {
+    const padL = 140, padR = 60, padT = 18, padB = 28, pW = width - padL - padR, pH = height - padT - padB;
+    const maxV = Math.max(...values, 1) * 1.12, slot = pH / labels.length, barH = Math.min(30, slot * 0.64);
+    for (let i = 0; i <= 4; i++) {
+      const x = padL + (pW * i) / 4;
+      els.push(`<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + pH}" stroke="#E2E8F0"/>`);
+      els.push(`<text x="${x}" y="${padT + pH + 16}" text-anchor="middle" font-size="11" fill="#64748B">${((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1)}</text>`);
+    }
+    labels.forEach((lbl, i) => {
+      const y = padT + i * slot + (slot - barH) / 2, w = (Math.max(values[i], 0) / maxV) * pW;
+      els.push(`<rect x="${padL}" y="${y}" width="${Math.max(w, 1)}" height="${barH}" rx="4" fill="${PALETTE[i % PALETTE.length]}"/>`);
+      els.push(`<text x="${padL - 10}" y="${y + barH / 2 + 4}" text-anchor="end" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(String(lbl).slice(0, 20))}</text>`);
+      els.push(`<text x="${padL + w + 8}" y="${y + barH / 2 + 4}" font-size="11.5" font-weight="600" fill="#0F172A">${values[i]}</text>`);
+    });
+  } else if (type === 'line') {
+    const padL = 56, padR = 26, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    const maxV = Math.max(...values, 1) * 1.15;
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + pH - (pH * i) / 4;
+      els.push(`<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#E2E8F0"/>`);
+      els.push(`<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11.5" fill="#64748B">${((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1)}</text>`);
+    }
+    const pts = values.map((v, i) => [padL + (labels.length > 1 ? (pW * i) / (labels.length - 1) : pW / 2), padT + pH - (Math.max(v, 0) / maxV) * pH, v, labels[i]]);
+    els.push(`<polyline fill="none" stroke="#1D6FA5" stroke-width="2.6" points="${pts.map(p => `${p[0]},${p[1]}`).join(' ')}"/>`);
+    pts.forEach((p, i) => {
+      els.push(`<circle cx="${p[0]}" cy="${p[1]}" r="4.8" fill="${PALETTE[i % PALETTE.length]}" stroke="#FFFFFF" stroke-width="2"/>`);
+      els.push(`<text x="${p[0]}" y="${p[1] - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="#0F172A">${p[2]}</text>`);
+      els.push(`<text x="${p[0]}" y="${padT + pH + 18}" text-anchor="middle" font-size="11" fill="#334155">${svgEsc(String(p[3]).slice(0, 16))}</text>`);
+    });
+  } else if (type === 'scatter' || type === 'bubble') {
+    const padL = 62, padR = 28, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
+    const xs = (chart.x_values || []).map(Number), ys = (chart.y_values || values).map(Number);
+    const rs = (chart.r_values || ys).map(v => Math.max(Number(v) || 1, 0.1));
+    const minX = Math.min(...xs), maxX = Math.max(...xs), spanX = (maxX - minX) || 1, xLo = minX - spanX * 0.12, xHi = maxX + spanX * 0.12;
+    const minY = Math.min(0, ...ys), maxY = Math.max(...ys, 1) * 1.18, spanY = (maxY - minY) || 1, maxR = Math.max(...rs, 1);
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + pH - (pH * i) / 4, x = padL + (pW * i) / 4;
+      els.push(`<line x1="${padL}" y1="${y}" x2="${padL + pW}" y2="${y}" stroke="#E2E8F0"/>`);
+      els.push(`<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + pH}" stroke="#E2E8F0"/>`);
+    }
+    labels.forEach((lbl, i) => {
+      const px = padL + ((xs[i] - xLo) / (xHi - xLo)) * pW, py = padT + pH - ((ys[i] - minY) / spanY) * pH;
+      const rad = type === 'bubble' ? (8 + Math.sqrt(rs[i] / maxR) * 20) : 6.5, col = PALETTE[i % PALETTE.length];
+      els.push(`<circle cx="${px}" cy="${py}" r="${rad}" fill="${col}" fill-opacity="${type === 'bubble' ? 0.55 : 0.9}" stroke="${col}" stroke-width="2"/>`);
+      els.push(`<text x="${px}" y="${py - rad - 5}" text-anchor="middle" font-size="11" font-weight="600" fill="#0F172A">${svgEsc(String(lbl).slice(0, 14))}</text>`);
+    });
+  } else {
+    const padL = 58, padR = 24, padT = 26, padB = 48, pW = width - padL - padR, pH = height - padT - padB;
+    const maxV = Math.max(...values, 1) * 1.15, slot = pW / labels.length, barW = Math.min(60, slot * 0.58);
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + pH - (pH * i) / 4;
+      els.push(`<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#E2E8F0"/>`);
+      els.push(`<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11.5" fill="#64748B">${((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1)}</text>`);
+    }
+    labels.forEach((lbl, i) => {
+      const x = padL + i * slot + (slot - barW) / 2, h = (Math.max(values[i], 0) / maxV) * pH, y = padT + pH - h;
+      els.push(`<rect x="${x}" y="${y}" width="${barW}" height="${Math.max(h, 1)}" rx="4" fill="${PALETTE[i % PALETTE.length]}"/>`);
+      els.push(`<text x="${x + barW / 2}" y="${y - 7}" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">${values[i]}</text>`);
+      els.push(`<text x="${x + barW / 2}" y="${padT + pH + 18}" text-anchor="middle" font-size="11.5" fill="#334155">${svgEsc(String(lbl).slice(0, 18))}</text>`);
+    });
+  }
+  els.push('</g>');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalH}" viewBox="0 0 ${width} ${totalH}">\n${els.join('\n')}\n</svg>`;
+}
+
+function exportChartSelected() {
+  const fmt = (document.getElementById('export-fmt-sel') || {}).value || 'png';
+  const scale = Number((document.getElementById('export-scale-sel') || {}).value || 2);
+  exportChartAs(fmt, scale);
+}
+
+function exportChartAs(format = 'png', scale = 2) {
+  const ch = state.lastResult && state.lastResult.chart;
+  if (!ch) return;
+  const live = document.getElementById('report-chart-canvas');
+  const w = live ? Math.max(live.clientWidth || 840, 480) : 840;
+  const h = state.chartHeight || 370;
+  const baseName = `${(state.table || 'chart').toLowerCase()}_${ch.type || 'chart'}`;
+
+  if (format === 'svg') {
+    dl(`${baseName}.svg`, buildChartSvg(ch, w, h), 'image/svg+xml;charset=utf-8');
+    return;
+  }
+
+  const off = document.createElement('canvas');
+  drawChartOnCanvas(off, ch, w, h, scale, true);
+  const mimeMap = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp' };
+  const mime = mimeMap[format] || 'image/png';
+  const ext = format === 'jpg' ? 'jpeg' : format;
+  const url = off.toDataURL(mime, 0.94);
   const a = document.createElement('a');
-  a.download = (state.table || 'chart').toLowerCase() + '_chart.png';
-  a.href = c.toDataURL('image/png');
+  a.download = `${baseName}.${ext}`;
+  a.href = url;
   a.click();
+}
+
+function exportChartPng() { exportChartAs('png', 2); }
+
+async function copyChartImage() {
+  const ch = state.lastResult && state.lastResult.chart;
+  if (!ch || !navigator.clipboard || typeof ClipboardItem === 'undefined') { exportChartAs('png', 2); return; }
+  const live = document.getElementById('report-chart-canvas');
+  const w = live ? Math.max(live.clientWidth || 840, 480) : 840;
+  const off = document.createElement('canvas');
+  drawChartOnCanvas(off, ch, w, state.chartHeight || 370, 2, true);
+  off.toBlob(async blob => {
+    if (!blob) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      state.aiBanner = { text: state.lang === 'fa' ? 'تصویر نمودار در کلیپ‌بورد کپی شد.' : 'Chart image copied to clipboard.', isError: false };
+      renderBanner();
+    } catch {
+      exportChartAs('png', 2);
+    }
+  }, 'image/png');
 }
 function exportJson() {
   const rows = (state.lastResult && state.lastResult.rows) || [];

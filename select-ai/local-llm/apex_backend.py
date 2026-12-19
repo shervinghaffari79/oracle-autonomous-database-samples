@@ -25,6 +25,7 @@ import datetime
 import decimal
 import glob
 import html
+import itertools
 import json
 import math
 import os
@@ -304,6 +305,16 @@ BUILTIN_DBS = {
 }
 
 
+def _is_lob_or_binary_type(dtype: str) -> bool:
+    u = (dtype or "").upper()
+    return any(k in u for k in ("BLOB", "CLOB", "NCLOB", "BFILE", "LONG", "RAW", "XMLTYPE", "SDO_", "IMAGE", "VARBINARY"))
+
+
+def _is_binary_only_type(dtype: str) -> bool:
+    u = (dtype or "").upper()
+    return any(k in u for k in ("BLOB", "BFILE", "LONG RAW", "RAW", "VARBINARY", "IMAGE"))
+
+
 def _json_safe(val):
     if val is None or isinstance(val, (str, int, float, bool)):
         return val
@@ -312,12 +323,23 @@ def _json_safe(val):
     if isinstance(val, (datetime.datetime, datetime.date)):
         return val.isoformat()
     if isinstance(val, bytes):
-        return val.decode("utf-8", errors="replace")
+        return f"<BINARY {len(val)} bytes>" if len(val) > 64 else val.decode("utf-8", errors="replace")
     if hasattr(val, "read"):
         try:
-            return val.read()
+            # Cap LOB reads to 500 chars so massive Oracle CLOB/BLOB values never blow memory
+            chunk = val.read(1, 500)
+            if isinstance(chunk, bytes):
+                return f"<BLOB {len(chunk)}+ bytes>"
+            s = str(chunk)
+            return (s + "…") if len(s) >= 500 else s
         except Exception:
-            return str(val)
+            try:
+                raw = val.read()
+                if isinstance(raw, bytes):
+                    return f"<BLOB {len(raw)} bytes>"
+                return str(raw)[:500]
+            except Exception:
+                return "<LOB>"
     return str(val)
 
 
@@ -1057,8 +1079,36 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
     if not num_keys:
         return None
 
-    label_key = str_keys[0] if str_keys else keys[0]
-    val_key = num_keys[0] if num_keys[0] != label_key else (num_keys[1] if len(num_keys) > 1 else num_keys[0])
+    # Multi-attribute (Cartesian product) detection for SQL/Agent result rows:
+    # e.g. SELECT colA, colB, COUNT(*) FROM ... returns 2 categorical keys + 1 numeric key -> combine as "A × B"!
+    val_key = num_keys[0]
+    group_keys = [k for k in str_keys if k != val_key][:2]
+    if len(group_keys) >= 2 and not any(k in (question or "").lower() for k in ("scatter", "bubble", "پراکندگی", "حبابی")):
+        g1, g2 = group_keys[0], group_keys[1]
+        d1, d2 = [], []
+        val_map = {}
+        for r in rows:
+            v1 = str(r.get(g1) if r.get(g1) is not None else "(Empty)")
+            v2 = str(r.get(g2) if r.get(g2) is not None else "(Empty)")
+            if v1 not in d1:
+                d1.append(v1)
+            if v2 not in d2:
+                d2.append(v2)
+            val_map[(v1, v2)] = round(float(r.get(val_key, 0) or 0), 2)
+        labels = [f"{r.get(g1, '')} × {r.get(g2, '')}" for r in rows]
+        values = [round(float(r.get(val_key, 0) or 0), 2) for r in rows]
+        series = [{"name": s, "values": [val_map.get((p, s), 0.0) for p in d1]} for s in d2] if len(d1) * len(d2) <= 60 else []
+        formula = f"{len(d1)} × {len(d2)} = {len(d1) * len(d2)}" if len(d1) * len(d2) == len(rows) else ""
+        matrix_rows = [{g1: str(r.get(g1, "")), g2: str(r.get(g2, "")), "VALUE": round(float(r.get(val_key, 0) or 0), 2)} for r in rows]
+        label_key = f"{g1} × {g2}"
+    else:
+        g1 = str_keys[0] if str_keys else keys[0]
+        label_key = g1
+        if val_key == label_key and len(num_keys) > 1:
+            val_key = num_keys[1]
+        labels = [str(r.get(label_key, "")) for r in rows]
+        values = [round(float(r.get(val_key, 0) or 0), 2) for r in rows]
+        series, d1, group_keys, formula, matrix_rows = [], [], [label_key], "", []
 
     q_lower = (question or "").lower()
     if forced_type:
@@ -1084,9 +1134,7 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
     else:
         chart_type = "bar"
 
-    labels = [str(r.get(label_key, "")) for r in rows]
-    values = [round(float(r.get(val_key, 0) or 0), 2) for r in rows]
-
+    # Keep labels/values/series computed above (supporting both 1D and 2D Cartesian product rows)
     x_key = num_keys[0] if len(num_keys) >= 2 else label_key
     y_key = num_keys[1] if len(num_keys) >= 2 else val_key
     r_key = num_keys[2] if len(num_keys) >= 3 else y_key
@@ -1095,7 +1143,9 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
     r_values = [round(float(r.get(r_key, 1) or 1), 2) for r in rows]
 
     title = forced_title or f"{val_key.replace('_', ' ').title()} by {label_key.replace('_', ' ').title()}"
-    return {
+    if formula:
+        title += f" ({formula})"
+    out = {
         "type": chart_type,
         "supported_types": list(SUPPORTED_CHART_TYPES),
         "title": title,
@@ -1110,6 +1160,15 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
         "y_values": y_values,
         "r_values": r_values,
     }
+    if len(group_keys) >= 2:
+        out["group_columns"] = group_keys
+        out["group_labels"] = [k.replace("_", " ").title() for k in group_keys]
+        out["primary_labels"] = d1
+        out["series"] = series
+        out["matrix_rows"] = matrix_rows
+        out["cartesian_product"] = bool(formula)
+        out["cartesian_formula"] = formula
+    return out
 
 
 def _detect_gpu() -> dict:
@@ -1151,13 +1210,17 @@ class ApexSelectAIBackend:
 
         self.rag_chunks = _load_rag_chunks()
 
-        # Optional live external SQLite file connection (e.g. Chinook, Northwind, Sakila)
+        # Optional live external SQLite / uploaded multi-format dataset connection
         self.sqlite_file_conn = None
         self.sqlite_file_info = None
+        self._sqlite_temp_path = None
 
         # Optional live Oracle Database connection
         self.oracle_conn = None
         self.oracle_info = None
+
+        # Short-lived statistical profile cache (avoids repeatedly scanning large Oracle tables)
+        self._profile_cache: dict[tuple, tuple[float, dict]] = {}
 
         # Auto-connect SQLite file if provided
         if os.environ.get("SQLITE_DB_PATH") and os.path.isfile(os.environ["SQLITE_DB_PATH"]):
@@ -1224,77 +1287,210 @@ class ApexSelectAIBackend:
             )
         return "\n\n".join(ddl_parts), tables_meta
 
-    def _introspect_oracle_schema(self, conn, schema_owner: str) -> tuple[str, list[dict]]:
-        cur = conn.cursor()
+    def _oracle_major_version(self, conn) -> int:
+        try:
+            ver = str(getattr(conn, "version", "") or "")
+            m = re.match(r"^(\d+)", ver)
+            return int(m.group(1)) if m else 19
+        except Exception:
+            return 19
+
+    def _cleanup_sqlite_temp(self) -> None:
+        if self._sqlite_temp_path and os.path.isfile(self._sqlite_temp_path):
+            try:
+                os.unlink(self._sqlite_temp_path)
+            except Exception:
+                pass
+        self._sqlite_temp_path = None
+
+    def _introspect_oracle_schema(self, conn, schema_owner: str, login_user: str = "") -> tuple[str, list[dict], list[str]]:
+        """
+        Memory-safe, fast Oracle schema introspection:
+          - Uses USER_TABLES/USER_TAB_COLUMNS when owner == login user (much faster on large DBs).
+          - Caps table count (60 tables) BEFORE querying columns so huge schemas never exhaust RAM.
+          - Reads NUM_ROWS dictionary statistics (zero full-table COUNT(*) scans).
+          - Discovers accessible schema owners if the requested schema has 0 tables.
+        """
         owner = schema_owner.upper()
-        cur.execute(
-            """
-            SELECT t.table_name, c.column_name, c.data_type, cc.comments
-            FROM all_tables t
-            JOIN all_tab_columns c
-              ON t.owner = c.owner AND t.table_name = c.table_name
-            LEFT JOIN all_col_comments cc
-              ON c.owner = cc.owner AND c.table_name = cc.table_name AND c.column_name = cc.column_name
-            WHERE t.owner = :owner
-              AND t.table_name NOT LIKE 'BIN$%'
-            ORDER BY t.table_name, c.column_id
-            """,
-            {"owner": owner},
-        )
-        by_table: dict[str, list[tuple]] = {}
-        for tname, cname, dtype, comment in cur.fetchall():
-            by_table.setdefault(tname, []).append((cname, dtype, comment))
+        use_user_views = bool(login_user) and owner == login_user.strip().upper()
+        major_ver = self._oracle_major_version(conn)
+        cur = conn.cursor()
+        cur.arraysize = 100
+        try:
+            # 1. Fetch capped table list with dictionary NUM_ROWS (instant O(1))
+            if use_user_views:
+                if major_ver >= 12:
+                    cur.execute(
+                        "SELECT table_name, num_rows FROM user_tables "
+                        "WHERE table_name NOT LIKE 'BIN$%' ORDER BY table_name FETCH FIRST 60 ROWS ONLY"
+                    )
+                else:
+                    cur.execute(
+                        "SELECT table_name, num_rows FROM ("
+                        "SELECT table_name, num_rows FROM user_tables "
+                        "WHERE table_name NOT LIKE 'BIN$%' ORDER BY table_name) WHERE ROWNUM <= 60"
+                    )
+            else:
+                if major_ver >= 12:
+                    cur.execute(
+                        "SELECT table_name, num_rows FROM all_tables "
+                        "WHERE owner = :owner AND table_name NOT LIKE 'BIN$%' "
+                        "ORDER BY table_name FETCH FIRST 60 ROWS ONLY",
+                        {"owner": owner},
+                    )
+                else:
+                    cur.execute(
+                        "SELECT table_name, num_rows FROM ("
+                        "SELECT table_name, num_rows FROM all_tables "
+                        "WHERE owner = :owner AND table_name NOT LIKE 'BIN$%' ORDER BY table_name) WHERE ROWNUM <= 60",
+                        {"owner": owner},
+                    )
+            obj_rows: dict[str, dict] = {}
+            for tname, nrows in cur.fetchmany(60):
+                obj_rows[tname] = {"type": "table", "rows": int(nrows) if nrows is not None else None}
 
-        cur.execute(
-            """
-            SELECT v.view_name, c.column_name, c.data_type, cc.comments
-            FROM all_views v
-            JOIN all_tab_columns c
-              ON v.owner = c.owner AND v.view_name = c.table_name
-            LEFT JOIN all_col_comments cc
-              ON c.owner = cc.owner AND c.table_name = cc.table_name AND c.column_name = cc.column_name
-            WHERE v.owner = :owner
-            ORDER BY v.view_name, c.column_id
-            """,
-            {"owner": owner},
-        )
-        for vname, cname, dtype, comment in cur.fetchall():
-            by_table.setdefault(vname, []).append((cname, dtype, comment))
+            # 2. Fetch capped view list if room remains
+            rem = max(0, 60 - len(obj_rows))
+            if rem > 0:
+                try:
+                    if use_user_views:
+                        if major_ver >= 12:
+                            cur.execute(
+                                f"SELECT view_name FROM user_views ORDER BY view_name FETCH FIRST {rem} ROWS ONLY"
+                            )
+                        else:
+                            cur.execute(
+                                f"SELECT view_name FROM (SELECT view_name FROM user_views ORDER BY view_name) WHERE ROWNUM <= {rem}"
+                            )
+                    else:
+                        if major_ver >= 12:
+                            cur.execute(
+                                f"SELECT view_name FROM all_views WHERE owner = :owner ORDER BY view_name FETCH FIRST {rem} ROWS ONLY",
+                                {"owner": owner},
+                            )
+                        else:
+                            cur.execute(
+                                f"SELECT view_name FROM (SELECT view_name FROM all_views WHERE owner = :owner ORDER BY view_name) WHERE ROWNUM <= {rem}",
+                                {"owner": owner},
+                            )
+                    for (vname,) in cur.fetchmany(rem):
+                        obj_rows.setdefault(vname, {"type": "view", "rows": None})
+                except Exception:
+                    pass
 
-        cur.close()
+            # 3. If schema is empty, discover accessible schemas so the UI can show one-click pills!
+            available_schemas: list[str] = []
+            if not obj_rows:
+                try:
+                    sys_excl = (
+                        "'SYS','SYSTEM','OUTLN','DBSNMP','WMSYS','EXFSYS','CTXSYS','XDB','ANONYMOUS',"
+                        "'ORDDATA','ORDSYS','MDSYS','OLAPSYS','APPQOSSYS','DBSFWUSER','GGSYS','GSMADMIN_INTERNAL',"
+                        "'LBACSYS','OJVMSYS','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA','AUDSYS','VECSYS'"
+                    )
+                    if major_ver >= 12:
+                        cur.execute(
+                            f"SELECT owner FROM all_tables WHERE owner NOT IN ({sys_excl}) "
+                            "GROUP BY owner ORDER BY COUNT(*) DESC FETCH FIRST 15 ROWS ONLY"
+                        )
+                    else:
+                        cur.execute(
+                            f"SELECT owner FROM (SELECT owner FROM all_tables WHERE owner NOT IN ({sys_excl}) "
+                            "GROUP BY owner ORDER BY COUNT(*) DESC) WHERE ROWNUM <= 15"
+                        )
+                    available_schemas = [r[0] for r in cur.fetchmany(15) if r and r[0]]
+                except Exception:
+                    available_schemas = []
+                return "", [], available_schemas
 
-        ddl_lines = []
-        tables_meta = []
-        for tname in sorted(by_table.keys())[:50]:
-            cols = by_table[tname]
-            col_defs = []
-            cols_meta = []
-            for cname, dtype, comment in cols:
-                c_str = f'    "{cname}" {dtype}'
-                if comment:
-                    c_str += f" -- {str(comment).strip()[:100]}"
-                col_defs.append(c_str)
-                lbl_en, lbl_fa = _col_labels(cname, comment)
-                cols_meta.append(
+            # 4. Fetch columns ONLY for the capped object list (no expensive full-schema comments join!)
+            target_names = sorted(obj_rows.keys())[:60]
+            by_table: dict[str, list[tuple]] = {t: [] for t in target_names}
+            bind_names = {f"t{i}": nm for i, nm in enumerate(target_names)}
+            in_clause = ", ".join(f":{k}" for k in bind_names)
+            if use_user_views:
+                cur.execute(
+                    f"SELECT table_name, column_name, data_type FROM user_tab_columns "
+                    f"WHERE table_name IN ({in_clause}) ORDER BY table_name, column_id",
+                    bind_names,
+                )
+            else:
+                params_col = dict(bind_names)
+                params_col["owner"] = owner
+                cur.execute(
+                    f"SELECT table_name, column_name, data_type FROM all_tab_columns "
+                    f"WHERE owner = :owner AND table_name IN ({in_clause}) ORDER BY table_name, column_id",
+                    params_col,
+                )
+            for tname, cname, dtype in cur.fetchall():
+                if tname in by_table:
+                    by_table[tname].append((cname, dtype))
+
+            # Optional fast comments fetch only for small schemas (<= 25 tables)
+            comments_map: dict[tuple[str, str], str] = {}
+            if len(target_names) <= 25:
+                try:
+                    if use_user_views:
+                        cur.execute(
+                            f"SELECT table_name, column_name, comments FROM user_col_comments "
+                            f"WHERE table_name IN ({in_clause}) AND comments IS NOT NULL",
+                            bind_names,
+                        )
+                    else:
+                        params_cm = dict(bind_names)
+                        params_cm["owner"] = owner
+                        cur.execute(
+                            f"SELECT table_name, column_name, comments FROM all_col_comments "
+                            f"WHERE owner = :owner AND table_name IN ({in_clause}) AND comments IS NOT NULL",
+                            params_cm,
+                        )
+                    for tname, cname, cmt in cur.fetchmany(1000):
+                        if cmt:
+                            comments_map[(tname, cname)] = str(cmt).strip()[:100]
+                except Exception:
+                    pass
+
+            ddl_lines = []
+            tables_meta = []
+            for tname in target_names:
+                cols = by_table.get(tname) or []
+                if not cols:
+                    continue
+                col_defs = []
+                cols_meta = []
+                for cname, dtype in cols:
+                    comment = comments_map.get((tname, cname))
+                    c_str = f'    "{cname}" {dtype}'
+                    if comment:
+                        c_str += f" -- {comment}"
+                    col_defs.append(c_str)
+                    lbl_en, lbl_fa = _col_labels(cname, comment)
+                    cols_meta.append(
+                        {
+                            "name": cname,
+                            "type": dtype,
+                            "is_numeric": _is_numeric_type(dtype),
+                            "is_lob": _is_lob_or_binary_type(dtype),
+                            "is_binary": _is_binary_only_type(dtype),
+                            "label_en": lbl_en,
+                            "label_fa": lbl_fa,
+                        }
+                    )
+                ddl_lines.append(f'CREATE TABLE "{owner}"."{tname}" (\n' + ",\n".join(col_defs) + "\n);")
+                approx_rows = obj_rows[tname]["rows"]
+                tables_meta.append(
                     {
-                        "name": cname,
-                        "type": dtype,
-                        "is_numeric": _is_numeric_type(dtype),
-                        "label_en": lbl_en,
-                        "label_fa": lbl_fa,
+                        "name": tname,
+                        "owner": owner,
+                        "type": obj_rows[tname]["type"],
+                        "rows": approx_rows,
+                        "rows_approx": True if approx_rows is not None else False,
+                        "columns": [c["name"] for c in cols_meta],
+                        "column_meta": cols_meta,
                     }
                 )
-            ddl_lines.append(f'CREATE TABLE "{owner}"."{tname}" (\n' + ",\n".join(col_defs) + "\n);")
-            tables_meta.append(
-                {
-                    "name": tname,
-                    "owner": owner,
-                    "columns": [c["name"] for c in cols_meta],
-                    "column_meta": cols_meta,
-                }
-            )
-
-        return "\n\n".join(ddl_lines), tables_meta
+            return "\n\n".join(ddl_lines), tables_meta, []
+        finally:
+            cur.close()
 
     # ------------------------------------------------------------------
     # Database Connection Switching
@@ -1327,8 +1523,13 @@ class ApexSelectAIBackend:
                 kwargs["wallet_password"] = wallet_password
 
         new_conn = oracledb.connect(**kwargs)
+        try:
+            new_conn.call_timeout = 25000  # 25s cap prevents runaway Oracle queries from freezing RAM/threads
+        except Exception:
+            pass
         owner = (schema or user).strip().upper()
-        ddl, tables_meta = self._introspect_oracle_schema(new_conn, owner)
+        major_ver = self._oracle_major_version(new_conn)
+        ddl, tables_meta, available_schemas = self._introspect_oracle_schema(new_conn, owner, login_user=user)
 
         with self.lock:
             if self.oracle_conn is not None:
@@ -1336,14 +1537,26 @@ class ApexSelectAIBackend:
                     self.oracle_conn.close()
                 except Exception:
                     pass
+            if self.sqlite_file_conn is not None:
+                try:
+                    self.sqlite_file_conn.close()
+                except Exception:
+                    pass
+                self.sqlite_file_conn = None
+                self.sqlite_file_info = None
+                self._cleanup_sqlite_temp()
             self.oracle_conn = new_conn
             self.oracle_info = {
                 "user": user,
                 "owner": owner,
                 "dsn": dsn,
+                "version": str(getattr(new_conn, "version", "") or ""),
+                "major_version": major_ver,
                 "schema_ddl": ddl,
                 "tables": tables_meta,
+                "available_schemas": available_schemas,
             }
+            self._profile_cache.clear()
 
         return {
             "connected": True,
@@ -1351,8 +1564,38 @@ class ApexSelectAIBackend:
             "user": user,
             "owner": owner,
             "dsn": dsn,
+            "version": self.oracle_info["version"],
             "table_count": len(tables_meta),
             "tables": [t["name"] for t in tables_meta],
+            "available_schemas": available_schemas,
+            "warning": (
+                f"Connected to Oracle {self.oracle_info['version']}, but schema '{owner}' has 0 accessible tables."
+                + (f" Try one of: {', '.join(available_schemas[:8])}" if available_schemas else "")
+            ) if not tables_meta else "",
+        }
+
+    def switch_oracle_schema(self, schema: str) -> dict:
+        if self.oracle_conn is None or self.oracle_info is None:
+            raise ValueError("No active Oracle connection.")
+        owner = (schema or "").strip().upper()
+        if not owner:
+            raise ValueError("Schema owner is required.")
+        ddl, tables_meta, available_schemas = self._introspect_oracle_schema(
+            self.oracle_conn, owner, login_user=self.oracle_info.get("user", "")
+        )
+        with self.lock:
+            self.oracle_info["owner"] = owner
+            self.oracle_info["schema_ddl"] = ddl
+            self.oracle_info["tables"] = tables_meta
+            self.oracle_info["available_schemas"] = available_schemas
+            self._profile_cache.clear()
+        return {
+            "connected": True,
+            "db_type": "oracle",
+            "owner": owner,
+            "table_count": len(tables_meta),
+            "tables": [t["name"] for t in tables_meta],
+            "available_schemas": available_schemas,
         }
 
     def disconnect_oracle(self) -> dict:
@@ -1364,7 +1607,78 @@ class ApexSelectAIBackend:
                     pass
             self.oracle_conn = None
             self.oracle_info = None
+            self._profile_cache.clear()
         return {"connected": False, "db_type": self._active_db_mode()}
+
+    def import_data_bytes(
+        self,
+        *,
+        filename: str,
+        raw_bytes: bytes,
+        label: str = "",
+        mode: str = "replace",
+        fmt_override: str = "",
+    ) -> dict:
+        import data_importers as di
+
+        existing_conn = (
+            self.sqlite_file_conn
+            if (mode == "append" and self.sqlite_file_conn is not None and self.sqlite_file_info and self.sqlite_file_info.get("source_kind") == "uploaded")
+            else None
+        )
+        conn, tmp_path, imported_names = di.import_file_into_sqlite(
+            filename=filename,
+            raw_bytes=raw_bytes,
+            existing_conn=existing_conn,
+            mode=mode,
+            fmt_override=fmt_override,
+        )
+        ddl, tables_meta = self._introspect_sqlite(conn)
+        if not tables_meta:
+            if conn is not existing_conn:
+                conn.close()
+            if tmp_path and os.path.isfile(tmp_path):
+                os.unlink(tmp_path)
+            raise ValueError("No tables were loaded from the uploaded input.")
+
+        with self.lock:
+            if self.oracle_conn is not None:
+                try:
+                    self.oracle_conn.close()
+                except Exception:
+                    pass
+                self.oracle_conn = None
+                self.oracle_info = None
+            if conn is not self.sqlite_file_conn:
+                if self.sqlite_file_conn is not None:
+                    try:
+                        self.sqlite_file_conn.close()
+                    except Exception:
+                        pass
+                self._cleanup_sqlite_temp()
+                self._sqlite_temp_path = tmp_path
+                self.sqlite_file_conn = conn
+            prev_lbl = (self.sqlite_file_info or {}).get("label", "") if existing_conn else ""
+            disp_lbl = label.strip() or prev_lbl or os.path.basename(filename or "Imported Dataset")
+            self.sqlite_file_info = {
+                "path": tmp_path or f"uploaded://{os.path.basename(filename or 'data')}",
+                "label": disp_lbl,
+                "source_kind": "uploaded",
+                "format": (fmt_override or os.path.splitext(filename or "")[1]).lower().lstrip("."),
+                "schema_ddl": ddl,
+                "tables": tables_meta,
+            }
+            self._profile_cache.clear()
+
+        return {
+            "connected": True,
+            "db_type": "sqlite_file",
+            "source_kind": "uploaded",
+            "label": disp_lbl,
+            "imported_tables": imported_names,
+            "table_count": len(tables_meta),
+            "tables": [t["name"] for t in tables_meta],
+        }
 
     def connect_sqlite_file(self, path: str, label: str = "") -> dict:
         p = os.path.abspath(os.path.expanduser((path or "").strip()))
@@ -1390,13 +1704,16 @@ class ApexSelectAIBackend:
                     self.sqlite_file_conn.close()
                 except Exception:
                     pass
+                self._cleanup_sqlite_temp()
             self.sqlite_file_conn = conn
             self.sqlite_file_info = {
                 "path": p,
                 "label": label.strip() or os.path.basename(p),
+                "source_kind": "sqlite_file",
                 "schema_ddl": ddl,
                 "tables": tables_meta,
             }
+            self._profile_cache.clear()
 
         return {
             "connected": True,
@@ -1425,6 +1742,8 @@ class ApexSelectAIBackend:
                     pass
                 self.sqlite_file_conn = None
                 self.sqlite_file_info = None
+                self._cleanup_sqlite_temp()
+            self._profile_cache.clear()
             self.active_builtin_id = db_id
         return self.get_meta()
 
@@ -1498,6 +1817,7 @@ class ApexSelectAIBackend:
         with self.lock:
             if self.oracle_conn is not None:
                 cur = self.oracle_conn.cursor()
+                cur.arraysize = max(1, min(int(max_rows or 50), 50))
                 try:
                     if params:
                         cur.execute(q, params)
@@ -1537,6 +1857,10 @@ class ApexSelectAIBackend:
             params_list.append(val)
             return "?"
 
+        # Group multiple `eq` filters on the same column so e.g. STATUS='A' + STATUS='B' becomes STATUS IN ('A','B')
+        # instead of an impossible contradiction `STATUS='A' AND STATUS='B'` -> 0 rows.
+        eq_by_col: dict[str, tuple[dict, list]] = {}
+        other_filters: list[tuple[dict, str, object]] = []
         for f in filters or []:
             if not isinstance(f, dict) or not f.get("enabled", True):
                 continue
@@ -1544,9 +1868,35 @@ class ApexSelectAIBackend:
             col_meta = col_lookup.get(raw_col.lower())
             if not col_meta:
                 continue
-            col_q = f'"{col_meta["name"]}"'
             op = str(f.get("op") or "eq").strip().lower()
             val = f.get("value")
+            if op == "eq" and val is not None and str(val) != "":
+                ck = col_meta["name"].upper()
+                if ck not in eq_by_col:
+                    eq_by_col[ck] = (col_meta, [])
+                eq_by_col[ck][1].append(val)
+            else:
+                other_filters.append((col_meta, op, val))
+
+        for _, (col_meta, vals) in eq_by_col.items():
+            col_q = f'"{col_meta["name"]}"'
+            deduped = []
+            for v in vals:
+                if col_meta["is_numeric"]:
+                    try:
+                        v = float(v) if "." in str(v) else int(v)
+                    except Exception:
+                        pass
+                if v not in deduped:
+                    deduped.append(v)
+            if len(deduped) == 1:
+                clauses.append(f"{col_q} = {add_param(deduped[0])}")
+            else:
+                phs = [add_param(item) for item in deduped[:50]]
+                clauses.append(f"{col_q} IN ({', '.join(phs)})")
+
+        for col_meta, op, val in other_filters:
+            col_q = f'"{col_meta["name"]}"'
 
             if op == "is_null":
                 if is_oracle:
@@ -1621,15 +1971,19 @@ class ApexSelectAIBackend:
             if q_text:
                 like_val = f"%{q_text.lower()}%"
                 if q_col and q_col.lower() in col_lookup:
-                    cname = col_lookup[q_col.lower()]["name"]
-                    p = add_param(like_val)
-                    if is_oracle:
-                        clauses.append(f'LOWER(TO_CHAR("{cname}")) LIKE {p}')
-                    else:
-                        clauses.append(f'LOWER(CAST("{cname}" AS TEXT)) LIKE {p}')
+                    cm_s = col_lookup[q_col.lower()]
+                    if not (is_oracle and cm_s.get("is_lob")):
+                        cname = cm_s["name"]
+                        p = add_param(like_val)
+                        if is_oracle:
+                            clauses.append(f'LOWER(TO_CHAR("{cname}")) LIKE {p}')
+                        else:
+                            clauses.append(f'LOWER(CAST("{cname}" AS TEXT)) LIKE {p}')
                 else:
                     or_parts = []
                     for c in table_meta["column_meta"]:
+                        if is_oracle and c.get("is_lob"):
+                            continue
                         p = add_param(like_val)
                         if is_oracle:
                             or_parts.append(f'LOWER(TO_CHAR("{c["name"]}")) LIKE {p}')
@@ -1641,6 +1995,43 @@ class ApexSelectAIBackend:
         where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         return where_sql, (params_dict if is_oracle else params_list)
 
+    def _extract_filter_domains(self, filters: list[dict] | None) -> dict[str, list[str]]:
+        """Extract explicit constrained value sets (from IN / multiple eq filters) per column."""
+        domains: dict[str, list[str]] = {}
+        for f in filters or []:
+            if not isinstance(f, dict) or not f.get("enabled", True):
+                continue
+            col = str(f.get("column") or "").strip().upper()
+            op = str(f.get("op") or "").strip().lower()
+            val = f.get("value")
+            if not col:
+                continue
+            items: list[str] = []
+            if op == "in":
+                raw_list = val if isinstance(val, list) else [x.strip() for x in str(val or "").split(",") if x.strip()]
+                items = [str(x) for x in raw_list if x is not None and str(x).strip() != ""]
+            elif op == "eq" and val is not None and str(val).strip() != "":
+                items = [str(val)]
+            if items:
+                existing = domains.setdefault(col, [])
+                for it in items:
+                    if it not in existing:
+                        existing.append(it)
+        return domains
+
+    def _oracle_limit_sql(self, base_sql: str, limit: int, offset: int = 0) -> str:
+        major_ver = (self.oracle_info or {}).get("major_version", 19)
+        if major_ver >= 12:
+            if offset > 0:
+                return f"{base_sql} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY"
+            return f"{base_sql} FETCH FIRST {limit} ROWS ONLY"
+        if offset > 0:
+            return (
+                f"SELECT * FROM (SELECT t__.*, ROWNUM AS rn__ FROM ({base_sql}) t__ "
+                f"WHERE ROWNUM <= {offset + limit}) WHERE rn__ > {offset}"
+            )
+        return f"SELECT * FROM ({base_sql}) WHERE ROWNUM <= {limit}"
+
     def _compute_report_chart(
         self,
         table_meta: dict,
@@ -1649,13 +2040,14 @@ class ApexSelectAIBackend:
         chart_config: dict | None,
         is_oracle: bool,
         lang: str = "en",
+        active_filters: list[dict] | None = None,
     ) -> tuple[dict | None, str]:
         if not chart_config or not chart_config.get("enabled"):
             return None, ""
 
         cols = table_meta["column_meta"]
         col_lookup = {c["name"].lower(): c for c in cols}
-        text_cols = [c for c in cols if not c["is_numeric"]]
+        text_cols = [c for c in cols if not c["is_numeric"] and not c.get("is_lob")]
         num_cols = [c for c in cols if c["is_numeric"]]
 
         ctype = _normalize_chart_type(chart_config.get("type") or "bar")
@@ -1663,19 +2055,31 @@ class ApexSelectAIBackend:
         if agg not in SUPPORTED_AGGREGATIONS:
             agg = "count"
 
-        # Resolve label column (prefer meaningful non-identifier categorical columns over ID/code/date)
-        lbl_req = str(chart_config.get("label_column") or "").strip()
-        lbl_meta = col_lookup.get(lbl_req.lower()) if lbl_req else None
-        if not lbl_meta:
-            non_id_cat = [c for c in text_cols if not _is_identifier_column(c) and not _is_date_column(c)]
-            non_id_text = [c for c in text_cols if not _is_identifier_column(c)]
-            if non_id_cat:
-                lbl_meta = non_id_cat[0]
-            elif non_id_text:
-                lbl_meta = non_id_text[0]
-            else:
-                lbl_meta = text_cols[-1] if text_cols else cols[0]
+        # Resolve primary + optional secondary/multi-attribute grouping columns (Cartesian Product support)
+        group_metas: list[dict] = []
+        raw_group_by = chart_config.get("group_by")
+        if isinstance(raw_group_by, list) and raw_group_by:
+            for gn in raw_group_by[:3]:
+                gm = col_lookup.get(str(gn or "").strip().lower())
+                if gm and gm["name"] not in [x["name"] for x in group_metas]:
+                    group_metas.append(gm)
+        if not group_metas:
+            lbl_req = str(chart_config.get("label_column") or "").strip()
+            lbl_meta = col_lookup.get(lbl_req.lower()) if lbl_req else None
+            if not lbl_meta:
+                non_id_cat = [c for c in text_cols if not _is_identifier_column(c) and not _is_date_column(c)]
+                non_id_text = [c for c in text_cols if not _is_identifier_column(c)]
+                lbl_meta = (non_id_cat or non_id_text or text_cols or cols)[0]
+            group_metas.append(lbl_meta)
+            lbl2_req = str(chart_config.get("secondary_label_column") or "").strip()
+            if lbl2_req:
+                lbl2_meta = col_lookup.get(lbl2_req.lower())
+                if lbl2_meta and lbl2_meta["name"] != group_metas[0]["name"]:
+                    group_metas.append(lbl2_meta)
+
+        lbl_meta = group_metas[0]
         lbl_col = lbl_meta["name"]
+        cartesian_enabled = bool(chart_config.get("cartesian_product", len(group_metas) >= 2))
 
         # Resolve value column
         val_req = str(chart_config.get("value_column") or "*").strip()
@@ -1700,12 +2104,13 @@ class ApexSelectAIBackend:
             x_meta = col_lookup.get(str(chart_config.get("x_column") or "").lower()) or num_cols[0]
             y_meta = col_lookup.get(str(chart_config.get("y_column") or "").lower()) or (num_cols[1] if num_cols[1]["name"] != x_meta["name"] else num_cols[0])
             r_meta = col_lookup.get(str(chart_config.get("r_column") or "").lower()) or (num_cols[2] if len(num_cols) >= 3 else y_meta)
-            lim = "FETCH FIRST 60 ROWS ONLY" if is_oracle else "LIMIT 60"
-            chart_sql = (
-                f'SELECT COALESCE(CAST("{lbl_col}" AS {"VARCHAR2(200)" if is_oracle else "TEXT"}), \'(Empty)\') AS LBL, '
+            lbl_expr = f'COALESCE(TO_CHAR("{lbl_col}"), \'(Empty)\')' if is_oracle else f'COALESCE(CAST("{lbl_col}" AS TEXT), \'(Empty)\')'
+            base_sql = (
+                f'SELECT {lbl_expr} AS LBL, '
                 f'"{x_meta["name"]}" AS X_VAL, "{y_meta["name"]}" AS Y_VAL, "{r_meta["name"]}" AS R_VAL '
-                f"FROM {tref}{where_sql} {lim}"
+                f"FROM {tref}{where_sql}"
             )
+            chart_sql = self._oracle_limit_sql(base_sql, 60) if is_oracle else f"{base_sql} LIMIT 60"
             crows = self._run_select(chart_sql, params=params, max_rows=60)
             if not crows:
                 return None, chart_sql
@@ -1736,7 +2141,144 @@ class ApexSelectAIBackend:
                 "extra_values": [],
             }, chart_sql
 
-        # Standard grouped aggregation or direct row values
+        # ------------------------------------------------------------------
+        # Multi-attribute Cartesian Product grouping (e.g. 2 vals x 2 vals = 4 rows & 4 bars/slices!)
+        # ------------------------------------------------------------------
+        if len(group_metas) >= 2 and agg != "none":
+            filter_domains = self._extract_filter_domains(active_filters)
+            agg_expr = "COUNT(*)" if (agg == "count" or val_col == "*") else f'{agg.upper()}("{val_col}")'
+            cast_exprs = [
+                (f'COALESCE(TO_CHAR("{gm["name"]}"), \'(Empty)\')' if is_oracle else f'COALESCE(CAST("{gm["name"]}" AS TEXT), \'(Empty)\')')
+                for gm in group_metas
+            ]
+            select_dims = ", ".join(f"{expr} AS G_{i}" for i, expr in enumerate(cast_exprs))
+            group_by_sql = ", ".join(cast_exprs)
+            base_sql = (
+                f"SELECT {select_dims}, {agg_expr} AS VAL "
+                f"FROM {tref}{where_sql} GROUP BY {group_by_sql}"
+            )
+            chart_sql = self._oracle_limit_sql(base_sql, 60) if is_oracle else f"{base_sql} LIMIT 60"
+            crows = self._run_select(chart_sql, params=params, max_rows=60)
+
+            val_map: dict[tuple[str, ...], float] = {}
+            observed_domains: list[list[str]] = [[] for _ in group_metas]
+            for r in crows:
+                tup = tuple(str(r.get(f"G_{i}") if r.get(f"G_{i}") is not None else "(Empty)") for i in range(len(group_metas)))
+                val_map[tup] = round(float(r.get("VAL") or 0), 2)
+                for i, tv in enumerate(tup):
+                    if tv not in observed_domains[i]:
+                        observed_domains[i].append(tv)
+
+            # Build full domain per dimension: prefer explicit IN/eq filter values (preserving order)
+            # so even zero-count combinations stay visible in the Cartesian product!
+            domains: list[list[str]] = []
+            for i, gm in enumerate(group_metas):
+                dom = list(filter_domains.get(gm["name"].upper()) or [])
+                if not dom:
+                    dom = list(observed_domains[i])
+                    if not dom and cartesian_enabled:
+                        d_expr = cast_exprs[i]
+                        d_base = f"SELECT DISTINCT {d_expr} AS DV FROM {tref}{where_sql}"
+                        d_sql = self._oracle_limit_sql(d_base, 12) if is_oracle else f"{d_base} LIMIT 12"
+                        try:
+                            for dr in self._run_select(d_sql, params=params, max_rows=12):
+                                dv = str(dr.get("DV") or "(Empty)")
+                                if dv not in dom:
+                                    dom.append(dv)
+                        except Exception:
+                            pass
+                else:
+                    # Include any observed value not already listed if filter was non-exact
+                    for ov in observed_domains[i]:
+                        if ov not in dom:
+                            dom.append(ov)
+                domains.append(dom[:12])
+
+            expected_combos = math.prod(len(d) for d in domains) if domains and all(domains) else 0
+            use_cartesian = cartesian_enabled and 0 < expected_combos <= 60
+            if use_cartesian:
+                combos = list(itertools.product(*domains))
+                combo_rows = [(tup, val_map.get(tup, 0.0)) for tup in combos]
+            else:
+                combo_rows = [(tup, v) for tup, v in val_map.items()]
+                if not combo_rows:
+                    return None, chart_sql
+
+            if sort_by == "value_desc" and not use_cartesian:
+                combo_rows.sort(key=lambda item: item[1], reverse=True)
+            elif sort_by == "value_asc":
+                combo_rows.sort(key=lambda item: item[1])
+            elif sort_by == "label_asc":
+                combo_rows.sort(key=lambda item: item[0])
+            elif sort_by == "label_desc":
+                combo_rows.sort(key=lambda item: item[0], reverse=True)
+
+            group_cols = [gm["name"] for gm in group_metas]
+            group_lbls = [gm["label_fa"] if lang == "fa" else gm["label_en"] for gm in group_metas]
+            labels = [" × ".join(tup) for tup, _ in combo_rows]
+            values = [v for _, v in combo_rows]
+            matrix_rows = [
+                {**{group_cols[i]: tup[i] for i in range(len(group_cols))}, "VALUE": v}
+                for tup, v in combo_rows
+            ]
+
+            # Build grouped bar/line series when exactly 2 attributes
+            series = []
+            primary_labels = []
+            if len(group_metas) == 2 and domains[0] and domains[1] and expected_combos <= 60:
+                primary_labels = list(domains[0])
+                for s_val in domains[1]:
+                    series.append(
+                        {
+                            "name": s_val,
+                            "values": [val_map.get((p_val, s_val), 0.0) for p_val in primary_labels],
+                        }
+                    )
+
+            val_disp = ("تعداد" if lang == "fa" else "Count") if (agg == "count" or not val_meta) else (
+                f"{agg.upper()}({val_meta['label_fa'] if lang == 'fa' else val_meta['label_en']})"
+            )
+            dims_disp = " × ".join(group_lbls)
+            formula = f"{' × '.join(str(len(d)) for d in domains)} = {expected_combos}" if use_cartesian else ""
+            default_title = (
+                f"{val_disp} بر اساس {dims_disp}" + (f" ({formula})" if formula else "")
+                if lang == "fa"
+                else f"{val_disp} by {dims_disp}" + (f" ({formula})" if formula else "")
+            )
+            if use_cartesian:
+                chart_sql += f"\n-- Cartesian product completed across {dims_disp}: {formula} combinations (missing filled with 0)"
+
+            return {
+                "type": ctype,
+                "supported_types": list(SUPPORTED_CHART_TYPES),
+                "title": chart_config.get("title") or default_title,
+                "label_key": " × ".join(group_cols),
+                "value_key": val_col,
+                "aggregation": agg,
+                "labels": labels,
+                "values": values,
+                "group_columns": group_cols,
+                "group_labels": group_lbls,
+                "primary_labels": primary_labels,
+                "series": series,
+                "matrix_rows": matrix_rows,
+                "cartesian_product": use_cartesian,
+                "cartesian_expected": expected_combos if use_cartesian else len(combo_rows),
+                "cartesian_formula": formula,
+                "extra_column": "",
+                "extra_label": "",
+                "extra_values": [],
+                "x_key": dims_disp,
+                "y_key": val_disp,
+                "r_key": val_disp,
+                "x_values": list(range(1, len(labels) + 1)),
+                "y_values": values,
+                "r_values": values,
+                "show_values": bool(chart_config.get("show_values", True)),
+                "show_labels": bool(chart_config.get("show_labels", True)),
+            }, chart_sql
+
+        # Standard single-dimension grouped aggregation or direct row values
         if agg == "none" and val_meta:
             val_expr = f'"{val_col}"'
             extra_expr = f', "{extra_col}" AS EXTRA_VAL' if extra_col else ""
@@ -1746,9 +2288,9 @@ class ApexSelectAIBackend:
                 "label_asc": "ORDER BY LBL ASC",
                 "label_desc": "ORDER BY LBL DESC",
             }.get(sort_by, "ORDER BY VAL DESC")
-            lim = "FETCH FIRST 40 ROWS ONLY" if is_oracle else "LIMIT 40"
             lbl_cast = f'COALESCE(TO_CHAR("{lbl_col}"), \'(Empty)\')' if is_oracle else f'COALESCE(CAST("{lbl_col}" AS TEXT), \'(Empty)\')'
-            chart_sql = f"SELECT {lbl_cast} AS LBL, {val_expr} AS VAL{extra_expr} FROM {tref}{where_sql} {order_sql} {lim}"
+            base_sql = f"SELECT {lbl_cast} AS LBL, {val_expr} AS VAL{extra_expr} FROM {tref}{where_sql} {order_sql}"
+            chart_sql = self._oracle_limit_sql(base_sql, 40) if is_oracle else f"{base_sql} LIMIT 40"
         else:
             if agg == "count" or val_col == "*":
                 agg_expr = "COUNT(*)"
@@ -1767,12 +2309,12 @@ class ApexSelectAIBackend:
                 "label_asc": "ORDER BY LBL ASC",
                 "label_desc": "ORDER BY LBL DESC",
             }.get(sort_by, "ORDER BY VAL DESC")
-            lim = "FETCH FIRST 40 ROWS ONLY" if is_oracle else "LIMIT 40"
             lbl_cast = f'COALESCE(TO_CHAR("{lbl_col}"), \'(Empty)\')' if is_oracle else f'COALESCE(CAST("{lbl_col}" AS TEXT), \'(Empty)\')'
-            chart_sql = (
+            base_sql = (
                 f"SELECT {lbl_cast} AS LBL, {agg_expr} AS VAL{extra_expr} "
-                f"FROM {tref}{where_sql} GROUP BY {lbl_cast} {order_sql} {lim}"
+                f"FROM {tref}{where_sql} GROUP BY {lbl_cast} {order_sql}"
             )
+            chart_sql = self._oracle_limit_sql(base_sql, 40) if is_oracle else f"{base_sql} LIMIT 40"
 
         crows = self._run_select(chart_sql, params=params, max_rows=40)
         if not crows:
@@ -1882,10 +2424,16 @@ class ApexSelectAIBackend:
         row_search = payload.get("row_search") or None
         where_sql, params = self._build_where_clause(table_meta, normalized_filters, row_search, is_oracle)
 
-        # Total row count
-        count_sql = f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}"
-        cnt_rows = self._run_select(count_sql, params=params, max_rows=1)
-        total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows else 0
+        # Total row count (on huge unfiltered Oracle tables, prefer dictionary NUM_ROWS / bounded count)
+        approx_rows = table_meta.get("rows") if is_oracle else None
+        if is_oracle and not where_sql and isinstance(approx_rows, int) and approx_rows > 100000:
+            total_rows = approx_rows
+        else:
+            count_sql = f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}"
+            if is_oracle and isinstance(approx_rows, int) and approx_rows > 100000:
+                count_sql = f"SELECT COUNT(*) AS CNT FROM (SELECT 1 FROM {tref}{where_sql} WHERE ROWNUM <= 100001)"
+            cnt_rows = self._run_select(count_sql, params=params, max_rows=1)
+            total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows else 0
 
         # Visible columns
         req_vis = payload.get("visible_columns") or []
@@ -1897,24 +2445,40 @@ class ApexSelectAIBackend:
         sort_by = str(payload.get("sort_by") or "").strip()
         sort_dir = "DESC" if str(payload.get("sort_dir") or "asc").upper() == "DESC" else "ASC"
         order_sql = ""
-        if sort_by and sort_by.lower() in col_lookup:
+        if sort_by and sort_by.lower() in col_lookup and not (is_oracle and col_lookup[sort_by.lower()].get("is_lob")):
             order_sql = f' ORDER BY "{col_lookup[sort_by.lower()]["name"]}" {sort_dir}'
 
-        # Pagination
+        # Pagination (Oracle 12c+ OFFSET/FETCH, Oracle 11g ROWNUM fallback)
         page_size = max(5, min(100, int(payload.get("page_size") or 15)))
         total_pages = max(1, math.ceil(total_rows / page_size)) if total_rows else 1
         page = max(1, min(total_pages, int(payload.get("page") or 1)))
         offset = (page - 1) * page_size
 
-        select_cols_sql = ", ".join(f'"{c["name"]}"' for c in table_meta["column_meta"])
+        # Avoid allocating huge Oracle BLOB/RAW binaries into memory on table grids
+        select_exprs = []
+        for c in table_meta["column_meta"]:
+            if is_oracle and c.get("is_binary"):
+                select_exprs.append(f"'<BINARY>' AS \"{c['name']}\"")
+            else:
+                select_exprs.append(f'"{c["name"]}"')
+        select_cols_sql = ", ".join(select_exprs)
+
         if is_oracle:
-            data_sql = f"SELECT {select_cols_sql} FROM {tref}{where_sql}{order_sql} OFFSET {offset} ROWS FETCH NEXT {page_size} ROWS ONLY"
+            data_sql = self._oracle_limit_sql(f"SELECT {select_cols_sql} FROM {tref}{where_sql}{order_sql}", page_size, offset)
         else:
             data_sql = f"SELECT {select_cols_sql} FROM {tref}{where_sql}{order_sql} LIMIT {page_size} OFFSET {offset}"
 
         rows = self._run_select(data_sql, params=params, max_rows=page_size)
         chart_cfg = payload.get("chart_config") or None
-        chart_data, chart_sql = self._compute_report_chart(table_meta, where_sql, params, chart_cfg, is_oracle, lang=lang)
+        chart_data, chart_sql = self._compute_report_chart(
+            table_meta,
+            where_sql,
+            params,
+            chart_cfg,
+            is_oracle,
+            lang=lang,
+            active_filters=normalized_filters,
+        )
 
         return {
             "table": tname,
@@ -1943,20 +2507,42 @@ class ApexSelectAIBackend:
         Compute a compact, schema-agnostic statistical profile for any SQLite or Oracle table:
         total_rows, per-column distinct_count, statistical role (unique_key | constant |
         category | measure | date | text), numeric/date min/max/avg, and category samples.
-        Zero hardcoded table/column names — generalizes to any database schema.
+        Memory-safe on Oracle: caches results for 90s, skips LOB/binary columns, and bounds
+        profiling scans to ROWNUM <= 5000 on large/unestimated Oracle tables.
         """
         tname = table_meta["name"]
+        cache_key = (
+            self._active_db_mode(),
+            (self.oracle_info or {}).get("owner", "") if is_oracle else self.active_builtin_id,
+            tname,
+        )
+        now = time.time()
+        cached = self._profile_cache.get(cache_key)
+        if cached and (now - cached[0]) < 90.0:
+            return cached[1]
+
         tref = self._quote_table(tname)
-        cols = (table_meta.get("column_meta") or [])[:16]
+        all_cols = table_meta.get("column_meta") or []
+        cols = [c for c in all_cols if not (is_oracle and c.get("is_lob"))][:16]
+
+        approx_rows = table_meta.get("rows") if is_oracle else None
+        sample_scoped = bool(is_oracle and (approx_rows is None or approx_rows > 5000))
+        if sample_scoped:
+            src_expr = f"(SELECT * FROM {tref} WHERE ROWNUM <= 5000)"
+        else:
+            src_expr = tref
 
         total_rows = 0
-        try:
-            cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {tref}", max_rows=1)
-            total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows and cnt_rows[0].get("CNT") is not None else 0
-        except Exception:
-            total_rows = 0
+        if is_oracle and isinstance(approx_rows, int) and approx_rows > 5000:
+            total_rows = approx_rows
+        else:
+            try:
+                cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {src_expr}", max_rows=1)
+                total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows and cnt_rows[0].get("CNT") is not None else 0
+            except Exception:
+                total_rows = approx_rows or 0
 
-        # Batch aggregate query for distinct counts and min/max/avg across columns
+        # Batch aggregate query for distinct counts and min/max/avg across non-LOB columns
         stats: dict[str, dict] = {c["name"]: {} for c in cols}
         if cols and total_rows > 0:
             exprs = []
@@ -1971,7 +2557,7 @@ class ApexSelectAIBackend:
                     exprs.append(f'MIN("{cn}") AS "MN_{i}"')
                     exprs.append(f'MAX("{cn}") AS "MX_{i}"')
             try:
-                agg_rows = self._run_select(f"SELECT {', '.join(exprs)} FROM {tref}", max_rows=1)
+                agg_rows = self._run_select(f"SELECT {', '.join(exprs)} FROM {src_expr}", max_rows=1)
                 if agg_rows:
                     r0 = agg_rows[0]
                     for i, c in enumerate(cols):
@@ -1988,17 +2574,16 @@ class ApexSelectAIBackend:
                             except Exception:
                                 pass
             except Exception:
-                # Fallback per-column (handles Oracle LOB/CLOB columns that reject DISTINCT)
+                # Fallback per-column (handles unexpected exotic Oracle column types)
                 for c in cols:
                     cn = c["name"]
                     try:
-                        r = self._run_select(f'SELECT COUNT(DISTINCT "{cn}") AS D FROM {tref}', max_rows=1)
+                        r = self._run_select(f'SELECT COUNT(DISTINCT "{cn}") AS D FROM {src_expr}', max_rows=1)
                         if r and r[0].get("D") is not None:
                             stats[cn]["distinct_count"] = int(r[0]["D"])
                     except Exception:
                         pass
 
-        lim = "FETCH FIRST 8 ROWS ONLY" if is_oracle else "LIMIT 8"
         date_val_re = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{2})?")
         profiled_cols = []
         for c in cols:
@@ -2012,20 +2597,17 @@ class ApexSelectAIBackend:
             sample_vals = []
             if not is_num and (dcnt is None or dcnt <= 25):
                 try:
-                    srows = self._run_select(
-                        f'SELECT DISTINCT "{cn}" AS V FROM {tref} WHERE "{cn}" IS NOT NULL {lim}',
-                        max_rows=8,
-                    )
+                    s_base = f'SELECT DISTINCT "{cn}" AS V FROM {src_expr} WHERE "{cn}" IS NOT NULL'
+                    s_sql = self._oracle_limit_sql(s_base, 8) if is_oracle else f"{s_base} LIMIT 8"
+                    srows = self._run_select(s_sql, max_rows=8)
                     sample_vals = [r["V"] for r in srows if r.get("V") is not None and str(r.get("V")).strip() != ""]
                 except Exception:
                     sample_vals = []
             elif not is_num and dcnt is not None and dcnt > 25:
-                # Grab 2 sample values purely to check ISO date strings on text date columns
                 try:
-                    srows = self._run_select(
-                        f'SELECT "{cn}" AS V FROM {tref} WHERE "{cn}" IS NOT NULL {"FETCH FIRST 2 ROWS ONLY" if is_oracle else "LIMIT 2"}',
-                        max_rows=2,
-                    )
+                    p_base = f'SELECT "{cn}" AS V FROM {src_expr} WHERE "{cn}" IS NOT NULL'
+                    p_sql = self._oracle_limit_sql(p_base, 2) if is_oracle else f"{p_base} LIMIT 2"
+                    srows = self._run_select(p_sql, max_rows=2)
                     probe_vals = [str(r["V"]).strip() for r in srows if r.get("V") is not None]
                     if probe_vals and all(date_val_re.match(v) for v in probe_vals):
                         is_date = True
@@ -2036,34 +2618,34 @@ class ApexSelectAIBackend:
                 is_date = True
                 if "min" not in st:
                     try:
-                        mm = self._run_select(f'SELECT MIN("{cn}") AS MN, MAX("{cn}") AS MX FROM {tref}', max_rows=1)
+                        mm = self._run_select(f'SELECT MIN("{cn}") AS MN, MAX("{cn}") AS MX FROM {src_expr}', max_rows=1)
                         if mm:
                             st["min"], st["max"] = mm[0].get("MN"), mm[0].get("MX")
                     except Exception:
                         pass
 
             # Purely statistical role classification (zero hardcoded column names!)
-            if total_rows > 1 and dcnt is not None and dcnt <= 1:
+            eff_n = min(total_rows, 5000) if sample_scoped else total_rows
+            if eff_n > 1 and dcnt is not None and dcnt <= 1:
                 role = "constant"
             elif is_date:
                 role = "date"
             elif is_num:
-                # Distinguish sequential surrogate integer keys (e.g. 1..N or 101..115) from real measures
                 mn, mx = st.get("min"), st.get("max")
                 is_seq_key = False
                 if (
-                    total_rows >= 3
-                    and dcnt == total_rows
+                    eff_n >= 3
+                    and dcnt == eff_n
                     and isinstance(mn, (int, float))
                     and isinstance(mx, (int, float))
                     and float(mn).is_integer()
                     and float(mx).is_integer()
-                    and int(mx) - int(mn) == total_rows - 1
+                    and int(mx) - int(mn) == eff_n - 1
                 ):
                     is_seq_key = True
                 role = "unique_key" if is_seq_key else "measure"
             else:
-                if total_rows >= 3 and dcnt is not None and dcnt == total_rows:
+                if eff_n >= 3 and dcnt is not None and dcnt == eff_n:
                     role = "unique_key"
                 elif dcnt is not None and 1 < dcnt <= 25:
                     role = "category"
@@ -2091,15 +2673,39 @@ class ApexSelectAIBackend:
                 entry["sample_values"] = sample_vals[:8]
             profiled_cols.append(entry)
 
-        return {"table": tname, "total_rows": total_rows, "columns": profiled_cols}
+        result = {"table": tname, "total_rows": total_rows, "columns": profiled_cols, "sample_scoped": sample_scoped}
+        self._profile_cache[cache_key] = (now, result)
+        return result
 
     def _compact_db_profiles(self, valid_tables: list[str], is_oracle: bool) -> list[dict]:
-        """Compact multi-table statistical summary for generalizable chat/SQL grounding."""
+        """
+        Compact multi-table summary for chat/SQL grounding.
+        On live Oracle DBs, uses dictionary metadata + cached profiles instead of scanning
+        6 tables simultaneously (prevents Oracle memory/PGA overload).
+        """
         profiles = []
+        oracle_owner = (self.oracle_info or {}).get("owner", "") if is_oracle else ""
         for tname in valid_tables[:6]:
             try:
                 tm = self._resolve_table(tname)
-                prof = self._profile_table_columns(tm, is_oracle)
+                if is_oracle:
+                    cached = self._profile_cache.get(("oracle", oracle_owner, tname))
+                    if cached and (time.time() - cached[0]) < 120.0:
+                        prof = cached[1]
+                    else:
+                        profiles.append(
+                            {
+                                "table": tname,
+                                "rows_approx": tm.get("rows"),
+                                "columns": [
+                                    {"name": c["name"], "type": c["type"], "is_numeric": c["is_numeric"]}
+                                    for c in (tm.get("column_meta") or [])[:14]
+                                ],
+                            }
+                        )
+                        continue
+                else:
+                    prof = self._profile_table_columns(tm, is_oracle)
                 compact_cols = []
                 for c in prof["columns"][:12]:
                     item = {"name": c["name"], "role": c["role"]}
@@ -2168,6 +2774,12 @@ class ApexSelectAIBackend:
                     "enabled": True,
                     "type": ctype,
                     "label_column": lbl_meta["name"] if lbl_meta else "",
+                    "secondary_label_column": (
+                        col_lookup[str(raw_chart.get("secondary_label_column") or "").strip().lower()]["name"]
+                        if str(raw_chart.get("secondary_label_column") or "").strip().lower() in col_lookup
+                        else ""
+                    ),
+                    "cartesian_product": bool(raw_chart.get("cartesian_product", False)),
                     "value_column": val_meta["name"] if val_meta else "*",
                     "aggregation": agg,
                     "extra_column": extra_meta["name"] if extra_meta else "",
@@ -3058,7 +3670,9 @@ Return ONLY one compact, strictly valid RFC-8259 JSON object (no markdown fences
   "chart_config": null or {{
     "enabled": true,
     "type": "bar"|"horizontalBar"|"line"|"pie"|"doughnut"|"polarArea"|"radar"|"scatter"|"bubble",
-    "label_column": "<exact column name>",
+    "label_column": "<exact primary grouping column name>",
+    "secondary_label_column": "" or "<optional second grouping column for 2D Cartesian product matrix, e.g. when constraints filter 2 attributes with multiple values each>",
+    "cartesian_product": true or false,
     "value_column": "*" or "<exact numeric column name>",
     "aggregation": "count"|"sum"|"avg"|"min"|"max"|"none",
     "extra_column": "" or "<optional secondary column to display alongside chart slices>",
@@ -3101,7 +3715,8 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
 3. PARTIAL EXECUTION DURING CLARIFICATION: When the user states concrete, unambiguous filters alongside an ambiguous request (e.g., specific filters + a chart type without a grouping column), STILL populate those unambiguous `filters` and `filters_action` while setting `"action": "clarify"`, so the filters are applied immediately while awaiting clarification.
 4. GROUNDED CLICKABLE OPTIONS: Every clarification must provide 2 to 4 concrete options grounded strictly in the table's real columns, `min`/`max`/`avg` statistics, and `sample_values`. Populate each option's `plan` object with the exact filters/sort/chart_config so clicking executes instantly without guessing.
 5. EXECUTE DIRECTLY WHEN CLEAR: If the user's intent is clear and unambiguous (`missing_or_ambiguous: []`, `requires_guessing: false`, `confidence >= 0.75`) — including explicit filter/list/sort/chart commands, clearing/resetting filters, or short follow-ups modifying an already-active chart (such as changing only the chart `type` while keeping active filters and grouping) — set `"action": "report_update"` and execute directly without unnecessary questions.
-6. Use EXACT column names and EXACT `sample_values` spellings from the profile above. Escape any interior quotes in JSON strings.
+6. MULTI-VALUE CONSTRAINTS & CARTESIAN PRODUCT MATRICES: When a user constrains an attribute to multiple values (e.g., 2 statuses or 2 factories), ALWAYS emit ONE filter with `"op": "in"` and `"value": [v1, v2]` (never contradictory `eq` filters). When constraints apply to 2 attributes with multiple values each (e.g., 2 values × 2 values = 4 combinations), set `chart_config.label_column` to attribute 1, `chart_config.secondary_label_column` to attribute 2, and `chart_config.cartesian_product: true` so the chart AND breakdown matrix output ALL `|A| × |B|` combinations (including zero-count combinations).
+7. Use EXACT column names and EXACT `sample_values` spellings from the profile above. Escape any interior quotes in JSON strings.
 """
 
         if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
@@ -3341,9 +3956,33 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         if custom_sql and not _is_readonly_select(custom_sql):
             custom_sql = ""
 
+        # Structural Cartesian-product auto-detection (purely mathematical, zero hardcoded names):
+        # When active filters constrain 2+ distinct attributes to 2+ values each (via IN / multi-eq)
+        # and the user requests a chart without already picking secondary_label_column, group across
+        # both constrained dimensions with cartesian_product=True so all |A| x |B| combinations appear!
+        filter_domains = self._extract_filter_domains(final_filters)
+        multi_val_cols = [col_up for col_up, vals in filter_domains.items() if len(vals) >= 2]
+        cartesian_auto_note = ""
+        if (
+            view == "chart"
+            and len(multi_val_cols) >= 2
+            and not merged_chart.get("secondary_label_column")
+            and not merged_chart.get("group_by")
+            and _normalize_chart_type(merged_chart.get("type") or "bar") not in ("scatter", "bubble")
+        ):
+            c1_meta = col_lookup.get(multi_val_cols[0].lower())
+            c2_meta = col_lookup.get(multi_val_cols[1].lower())
+            if c1_meta and c2_meta:
+                merged_chart["label_column"] = c1_meta["name"]
+                merged_chart["secondary_label_column"] = c2_meta["name"]
+                merged_chart["cartesian_product"] = True
+                n1, n2 = len(filter_domains[multi_val_cols[0]]), len(filter_domains[multi_val_cols[1]])
+                cartesian_auto_note = f"Cartesian product: {n1} × {n2} = {n1 * n2} combinations ({c1_meta['name']} × {c2_meta['name']})"
+                steps.append({"phase": "cartesian", "label": cartesian_auto_note, "status": "ok"})
+
         # Purely statistical post-plan chart-degeneracy check (zero hardcoded column names/keywords):
         # Catches charts grouping by a constant filtered column or an unmentioned 1-to-1 unique_key.
-        if view == "chart" and not force_execute and not clar_ctx and not custom_sql:
+        if view == "chart" and not force_execute and not clar_ctx and not custom_sql and not merged_chart.get("secondary_label_column"):
             tref = self._quote_table(tname)
             where_sql, where_params = self._build_where_clause(table_meta, final_filters, None, is_oracle)
             cnt_rows = self._run_select(f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}", params=where_params, max_rows=1)
@@ -3458,6 +4097,10 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
             )
 
         assumptions = [str(a).strip() for a in (plan.get("assumptions") or []) if str(a).strip()][:4]
+        if cartesian_auto_note:
+            assumptions.insert(0, cartesian_auto_note)
+        elif report_result.get("chart") and report_result["chart"].get("cartesian_formula"):
+            assumptions.insert(0, f"Cartesian product: {report_result['chart']['cartesian_formula']} combinations")
         if clar_ctx:
             assumptions.insert(0, "Resolved from user clarification")
         if sort_by and not any(sort_by.lower() in a.lower() for a in assumptions):
@@ -3594,16 +4237,20 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 "user": self.oracle_info["user"],
                 "owner": self.oracle_info["owner"],
                 "dsn": self.oracle_info["dsn"],
+                "version": self.oracle_info.get("version", ""),
+                "available_schemas": self.oracle_info.get("available_schemas") or [],
                 "default_table": tables[0]["name"] if tables else "",
                 "default_lang": "en",
                 "tables": tables,
             }
         elif mode == "sqlite_file":
+            skind = self.sqlite_file_info.get("source_kind", "sqlite_file")
             db_meta = {
                 "db_type": "sqlite_file",
                 "db_id": "sqlite_file",
-                "label": f"SQLite: {self.sqlite_file_info['label']}",
-                "label_fa": f"دیتابیس: {self.sqlite_file_info['label']}",
+                "source_kind": skind,
+                "label": (f"File: {self.sqlite_file_info['label']}" if skind == "uploaded" else f"SQLite: {self.sqlite_file_info['label']}"),
+                "label_fa": (f"فایل: {self.sqlite_file_info['label']}" if skind == "uploaded" else f"دیتابیس: {self.sqlite_file_info['label']}"),
                 "path": self.sqlite_file_info["path"],
                 "default_table": tables[0]["name"] if tables else "",
                 "default_lang": "en",
@@ -3627,6 +4274,12 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         except ImportError:
             oracledb_installed = False
 
+        try:
+            import data_importers as di
+            upload_exts = list(di.SUPPORTED_UPLOAD_EXTENSIONS)
+        except Exception:
+            upload_exts = [".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xml", ".sql", ".sqlite", ".db"]
+
         return {
             "gpu": _detect_gpu(),
             "backend": self.backend,
@@ -3642,13 +4295,15 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
             "rag_chunks": len(self.rag_chunks),
             "supported_charts": list(SUPPORTED_CHART_TYPES),
             "supported_filter_ops": list(SUPPORTED_FILTER_OPS),
+            "supported_upload_formats": upload_exts,
         }
 
     def get_table_preview(self, table_name: str) -> dict:
         tmeta = self._resolve_table(table_name)
         tref = self._quote_table(tmeta["name"])
         if self.oracle_conn is not None:
-            rows = self._run_select(f"SELECT * FROM {tref} FETCH FIRST 25 ROWS ONLY", max_rows=25)
+            sql = self._oracle_limit_sql(f"SELECT * FROM {tref}", 25)
+            rows = self._run_select(sql, max_rows=25)
         else:
             rows = self._run_select(f"SELECT * FROM {tref} LIMIT 25", max_rows=25)
         return {"table": tmeta["name"], "columns": tmeta["column_meta"], "rows": rows}
@@ -3746,7 +4401,8 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 f'"clarification":null|{{"question":"<concise question in {lang_name}>","reason":"<brief reason in {lang_name}>","options":[{{"label":"<short label in {lang_name}>","prompt":"<unambiguous full question in {lang_name}>"}}]}}}}\n'
                 "Rules:\n"
                 "1. Assess `intent_analysis` FIRST. If answering faithfully requires guessing a target table (when multiple tables match), a subjective cutoff ('large', 'best', 'recent', 'بزرگ', 'مهم', 'اخیر'), an unspecified metric/column, or an open-ended summary, set requires_guessing=true, action='clarify', and provide 2-4 concrete clickable options grounded strictly in the real tables, columns, ranges, and samples above.\n"
-                "2. When the question is clear and unambiguous (or the user just answered a clarification), set requires_guessing=false, action='execute_sql', and return exact read-only SQL."
+                "2. CARTESIAN PRODUCT COMPLETENESS: When constraints apply to 2+ attributes with multiple values each (e.g., 2 values on A and 2 values on B -> 2 × 2 = 4 rows), build a CROSS JOIN of the constrained value sets (CTE with UNION ALL) LEFT JOINed to the filtered GROUP BY query using COALESCE(..., 0), so ALL |A| × |B| combinations are returned including 0-count rows!\n"
+                "3. When the question is clear and unambiguous (or the user just answered a clarification), set requires_guessing=false, action='execute_sql', and return exact read-only SQL."
             )
             if clar_ctx and isinstance(clar_ctx, dict) and clar_ctx.get("original_prompt"):
                 sql_user = (
@@ -4022,7 +4678,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                         "Rules:\n"
                         "1. Use distinct_values_check or range_values_check when you need to verify exact value spellings or ranges beyond the profile.\n"
                         f"{clar_rule}"
-                        "3. Always verify facts via execute_sql. If execute_sql returns an error, inspect the error and call execute_sql again with corrected SQL.\n"
+                        "3. Always verify facts via execute_sql. When constraints apply to 2+ attributes with multiple values each (e.g., 2 values × 2 values = 4 rows), use a CROSS JOIN of constrained value sets LEFT JOINed to the filtered aggregation with COALESCE(..., 0) so ALL |A| × |B| combinations are returned (including 0-count rows). If execute_sql returns an error, inspect the error and call execute_sql again with corrected SQL.\n"
                         "4. Ground every number strictly in returned tool rows, and reply concisely in the user's language.\n\n"
                         f"Schema:\n{schema_ddl}\n\n"
                         f"Table statistical profiles:\n{json.dumps(db_profiles, ensure_ascii=False)}"
