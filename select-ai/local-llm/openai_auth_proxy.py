@@ -193,7 +193,7 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
                 return
             if method == "POST" and parsed.path == "/api/ui/db/oracle_switch_schema":
                 payload = json.loads((body or b"{}").decode("utf-8"))
-                self._send_json(200, be.switch_oracle_schema(payload.get("schema", "")))
+                self._send_json(200, be.switch_oracle_schema(payload.get("schema", ""), payload.get("search", "")))
                 return
             if method == "POST" and parsed.path == "/api/ui/db/switch":
                 payload = json.loads((body or b"{}").decode("utf-8"))
@@ -299,6 +299,10 @@ class OpenAIAuthProxyHandler(http.server.BaseHTTPRequestHandler):
             return
 
         content_length = int(self.headers.get("Content-Length", "0") or "0")
+        if parsed.path in ("/api/ui/db/upload_file", "/api/ui/db/import_text") and content_length > 68 * 1024 * 1024:
+            self.close_connection = True
+            self._send_json(413, {"error": "Import too large. Split the dataset into files of 50 MB or less."})
+            return
         body = self.rfile.read(content_length) if content_length > 0 else None
 
         if parsed.path.startswith("/api/ui/"):

@@ -113,18 +113,6 @@
   }
   .hdr-btn.accent:hover { filter: brightness(1.08); }
 
-  @media (max-width: 1100px) {
-    .header { padding: 8px 12px; gap: 8px 10px; }
-    .hdr-pill { max-width: 195px; }
-    .main-wrap { padding: 10px 12px 16px; }
-  }
-  @media (max-width: 640px) {
-    .ir-search-wrap { flex: 1 1 100%; min-width: 0; }
-    .hdr-pill { max-width: 160px; }
-    .dropdown-menu { max-width: calc(100vw - 24px); }
-    .field-grid, .col-check-list { grid-template-columns: 1fr; }
-  }
-
   /* Workspace */
   .main-wrap { flex: 1; overflow-y: auto; padding: 16px 18px 24px; }
   .report-card {
@@ -491,6 +479,96 @@
 
   .empty-state { padding: 36px 16px; text-align: center; color: var(--muted); font-size: 13.5px; }
   .version-tag { font-size: 11.5px; color: var(--muted); }
+  [hidden] { display:none !important }
+  .app { height:100dvh }
+  :focus-visible { outline:3px solid #0e89c7 !important; outline-offset:2px }
+  .ir-pills { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin }
+  .ir-pill { flex:none }
+  .ir-controls, .ir-select, .field, .chips-bar, .filter-chip { max-width:100%; min-width:0 }
+  .tabs-bar, .pager-btns, .modal-actions, .drawer-hdr, .ai-banner-top { flex-wrap:wrap }
+  .modal, .ai-banner, .chat-msg, .filter-chip, .dropdown-item, .chart-topbar { overflow-wrap:anywhere; white-space:normal }
+  .chat-msg { white-space:pre-wrap }
+  .dropdown-menu.open { position:fixed; inset:auto; overflow:auto; overscroll-behavior:contain; min-width:0 !important }
+  .ir-table th:not([aria-sort]) { cursor:default }
+  .records th[aria-sort] { padding:0; text-align:start }
+  .records th button { color:inherit; background:none; border:0; font:inherit; padding:12px 14px; width:100%; cursor:pointer }
+  .records tbody tr { cursor:pointer }
+  .records tbody td { text-align:start; max-width:340px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+  .records tbody tr:hover td { background:#eef7ff }
+  .records tr > :first-child { position:sticky; inset-inline-start:0; background:white; z-index:1; text-align:center; width:1%; padding:4px 8px; border-inline-end:1px solid var(--border) }
+  .records thead tr > :first-child { background:#f8fafc; z-index:3 }
+  .peek { color:var(--accent); background:var(--accent-soft); border:none; border-radius:7px; cursor:pointer; width:34px; height:34px; display:inline-grid; place-items:center }
+  .peek:hover { background:var(--accent); color:white }
+  #preview { width:min(580px,96vw); max-height:88dvh; border:none; border-radius:16px; padding:0; color:var(--text); box-shadow:0 15px 70px #0f172a40 }
+  #preview::backdrop { background:#0f172a75 }
+  #preview header, #preview footer { position:sticky; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px; background:var(--surface) }
+  #preview header { top:0; border-bottom:1px solid var(--border) }
+  #preview footer { bottom:0; border-top:1px solid var(--border) }
+  #preview h2 { margin:0; font-size:17px; overflow-wrap:anywhere }
+  #preview small { color:var(--accent); font-weight:bold }
+  #preview dl { margin:0 18px }
+  #preview dl div { display:grid; grid-template-columns:35% 1fr; gap:12px; padding:14px 0; border-bottom:1px solid var(--border); overflow-wrap:anywhere }
+  #preview dt { color:var(--soft) }
+  #preview dd { margin:0; white-space:pre-wrap; font-weight:600 }
+  .null-cell { color:var(--muted) }
+  .notice { text-align:center; padding:36px 14px; overflow-wrap:anywhere }
+  .notice details { color:var(--soft); margin:12px auto; max-width:600px }
+  .notice summary { cursor:pointer }
+  .chart-canvas-wrap { overflow:auto; align-items:safe center }
+  .chart-canvas-wrap canvas { max-width:none }
+  .view-tabs { flex-wrap:wrap; max-width:100% }
+  .view-tab .tab-close { min-width:23px; min-height:24px }
+  .chart-breakdown table th { cursor:default }
+  .chart-view.groups .chart-canvas-wrap,.chart-view.groups .chart-topbar { display:none }
+  .chart-view.groups .chart-breakdown { margin-top:0 }
+  .chart-topbar .ir-select { min-height:34px }
+  .chart-topbar .btn { min-height:34px }
+  .chart-topbar .btn.sm { min-width:34px }
+  .chart-topbar .btn.primary { padding-inline:16px }
+  .chart-topbar .btn.sm.primary { background:#1d60b5 }
+  .chart-title-txt { overflow-wrap:anywhere }
+  .chart-breakdown-hdr { background:#f1f5f9 }
+  .filter-chip .chip-x { min-width:22px; min-height:24px }
+  .btn:disabled { cursor:not-allowed }
+  .chart-topbar .ir-select:disabled { opacity:.5 }
+  .chart-topbar .btn:hover:not(:disabled) { filter:brightness(.95) }
+  .grid-wrap:focus-visible { outline-offset:-3px }
+  @media(max-width:700px) {
+    .chart-topbar .btn,.chart-topbar .ir-select { min-height:40px }
+    .view-tabs .view-tab { padding-inline:7px }
+    .chart-canvas-wrap { padding:8px }
+    .chart-breakdown table.ir-table :is(td,th) { padding:9px 7px; white-space:normal; overflow-wrap:anywhere }
+  }
+  @media(max-width:1100px) {
+    .header { padding:8px 12px }
+    .main-wrap { padding:10px }
+    .hdr-pill { max-width:180px }
+  }
+  @media(max-width:700px), (max-height:520px) {
+    .app { height:auto; min-height:100dvh; overflow:visible }
+    .main-wrap { overflow:visible; padding:8px }
+    .header-start, .header-end { width:100% }
+    .header-end { gap:6px }
+    .hdr-pill { max-width:48%; height:26px }
+    .hdr-btn, .hdr-select { height:38px; flex:auto; max-width:100% }
+    .ir-toolbar,.ir-subbar,.ir-footer,.chart-view { padding:9px }
+    .ir-search-wrap { min-width:0; flex:1 1 100% }
+    .ir-controls { width:100%; flex-wrap:nowrap }
+    #saved-report-sel { flex:1; width:0; height:40px }
+    .ir-pill { min-height:34px }
+    .ir-search-input { font-size:16px }
+    .btn,.icon-btn,.ir-run-btn,.ir-search-btn,.dropdown-item,.view-tab,.peek { min-height:40px }
+    .ir-clear-btn { min-width:32px; height:36px }
+    .field-grid,.col-check-list { grid-template-columns:minmax(0,1fr) }
+    .modal { padding:14px; max-height:92dvh }
+    .modal-bg { padding:8px }
+    .grid-wrap { max-height:68dvh }
+    .records tbody td { max-width:54vw; padding:8px }
+    .records tr > :first-child { padding:3px 5px }
+    .ai-banner-main { min-width:0; flex-basis:100% }
+    .pager-btns { width:100%; justify-content:space-between }
+    .chart-topbar > div { min-width:0 }
+  }
 </style>
 </head>
 <body>
@@ -508,6 +586,7 @@
         <div class="brand-title" id="brand-title">اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی</div>
       </div>
       <select class="hdr-select" id="table-select" aria-label="Table"></select>
+      <button class="hdr-btn" id="catalog-btn" hidden onclick="openCatalog()">Find table</button>
     </div>
     <div class="header-end">
       <span class="hdr-pill live" id="model-pill"><span class="dot"></span><span id="model-txt">Qwen4-35B-A3B</span></span>
@@ -576,7 +655,7 @@
       </div>
 
       <!-- AI Result / Clarification Banner + Provenance Bar + Trace & SQL Drawers -->
-      <div class="ai-banner" id="ai-banner">
+      <div class="ai-banner" id="ai-banner" role="status">
         <div class="ai-banner-top">
           <div class="ai-banner-main">
             <div id="ai-banner-text"></div>
@@ -723,7 +802,7 @@
     </div>
     <div class="field" id="fm-val-wrap">
       <label id="fm-val-lbl">مقدار</label>
-      <input type="text" id="fm-val" />
+      <input type="text" id="fm-val" oninput="this.setCustomValidity('')" />
     </div>
     <div class="modal-actions">
       <button type="button" class="btn" onclick="closeModal('filter-modal')">Cancel</button>
@@ -745,6 +824,16 @@
 </div>
 
 <!-- Connect Database Modal (Built-in / Real Oracle DB / Import File / SQLite .db file) -->
+<div class="modal-bg" id="catalog-modal">
+  <form class="modal" id="catalog-form">
+    <h3>Find Oracle tables and views</h3>
+    <p class="sub">Shows up to 60 matches. Leave the name blank to browse the first 60.</p>
+    <div class="field"><label for="catalog-owner">Schema owner</label><input id="catalog-owner" required></div>
+    <div class="field"><label for="catalog-search">Name contains</label><input id="catalog-search" placeholder="e.g. ORDER"></div>
+    <div class="modal-msg" id="catalog-msg" role="alert"></div>
+    <div class="modal-actions"><button type="button" class="btn" onclick="closeModal('catalog-modal')">Cancel</button><button class="btn primary">Find tables</button></div>
+  </form>
+</div>
 <div class="modal-bg" id="db-modal">
   <div class="modal" style="max-width:560px;">
     <h3 id="dbm-title">اتصال و انتخاب پایگاه داده یا فایل</h3>
@@ -761,7 +850,7 @@
     <form id="dbtab-upload" style="display:none;">
       <div id="upload-dropzone" style="border:2px dashed var(--border-strong);border-radius:10px;padding:16px;text-align:center;background:#F8FAFC;cursor:pointer;margin-bottom:10px;">
         <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Drop file here or click to browse</div>
-        <div style="font-size:11.5px;color:var(--muted);">CSV, TSV, Excel (.xlsx), JSON, JSONL/NDJSON, XML, SQL (.sql), SQLite (.db/.sqlite), Parquet</div>
+        <div style="font-size:11.5px;color:var(--muted);">CSV, TSV, Excel (.xlsx), JSON, JSONL/NDJSON, XML, SQL (.sql), SQLite (.db/.sqlite), Parquet (requires PyArrow) · 50 MB max</div>
         <input id="up-file" type="file" accept=".csv,.tsv,.json,.jsonl,.ndjson,.xlsx,.xml,.sql,.sqlite,.sqlite3,.db,.parquet" style="display:none;" />
         <div id="up-file-name" style="margin-top:6px;font-size:12px;font-weight:600;color:var(--accent);"></div>
       </div>
@@ -865,18 +954,25 @@
   </form>
 </aside>
 
+<dialog id="preview" aria-labelledby="preview-title">
+  <header><div><small id="preview-label"></small><h2 id="preview-title" dir="auto"></h2></div>
+    <button class="btn" id="preview-close" autofocus onclick="this.closest('dialog').close()">×</button>
+  </header>
+  <dl></dl>
+  <footer><button class="btn" id="preview-prev"></button><span aria-live="polite" id="preview-position"></span><button class="btn" id="preview-next"></button></footer>
+</dialog>
 <script>
-const PALETTE = ['#246273', '#5F5347', '#2563EB', '#D97706', '#059669', '#7C3AED', '#DC2626', '#0891B2', '#DB2777'];
+const PALETTE = ['#126b87', '#d97724', '#2563EB', '#D97706', '#059669', '#7C3AED', '#DC2626', '#0891B2', '#DB2777'];
 
 const I18N = {
   fa: {
     brand: 'اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی',
-    connectDb: 'اتصال دیتابیس',
+    connectDb: 'منابع داده',
     aiChat: 'دستیار AI',
     langToggle: 'EN',
     searchPlaceholderRow: 'جستجو در ردیف‌های گزارش...',
-    searchWithAI: 'Search with AI',
-    rowSearch: 'Row Search',
+    searchWithAI: 'جستجوی هوشمند',
+    rowSearch: 'جستجوی ردیف',
     primaryReport: '۱. گزارش اصلی',
     reportTab: 'گزارش',
     chartTab: 'نمودار',
@@ -917,7 +1013,7 @@ const I18N = {
   },
   en: {
     brand: 'AI Interactive Report System',
-    connectDb: 'Connect DB',
+    connectDb: 'Data sources',
     aiChat: 'AI Chat',
     langToggle: 'فارسی',
     searchPlaceholderAI: 'Ask AI to filter, sort, or chart... e.g. Pie chart of sales by region',
@@ -991,6 +1087,34 @@ let state = {
   chatBusy: false,
 };
 
+const local = (en, fa) => state.lang === 'fa' ? fa : en;
+const preview = document.getElementById('preview');
+function showRecord(index) {
+  const {rows, columns, start_row, table} = state.lastResult;
+  const total_rows = state.lastResult.total_rows + (state.lastResult.total_is_lower_bound ? '+' : '');
+  const row = rows[index];
+  if (!row) return;
+  const position = (start_row || 1) + index;
+  document.getElementById('preview-label').textContent = local('Row preview','پیش‌نمایش ردیف');
+  document.getElementById('preview-title').textContent = table || state.table;
+  document.getElementById('preview-close').ariaLabel = local('Close','بستن');
+  document.getElementById('preview-position').textContent = local(position+' of '+total_rows, position+' از '+total_rows);
+  preview.querySelector('dl').innerHTML = columns.map(c => {
+    const value = row[c.name];
+    const display = value == null ? '<span class="null-cell">NULL</span>' :
+      value === '' ? local('(empty)','(خالی)') : formatCell(c.name, value);
+    return `<div><dt>${esc(colLabel(c))}</dt><dd dir="auto">${display}</dd></div>`;
+  }).join('');
+  for (const [key,step] of [['prev',-1],['next',1]]) {
+    const button = document.getElementById('preview-'+key);
+    button.textContent = t(key);
+    button.disabled = !rows[index+step];
+    button.onclick = () => showRecord(index+step);
+  }
+  if (!preview.open) preview.showModal();
+  preview.scrollTop = 0;
+}
+
 function t(k) { return (I18N[state.lang] || I18N.en)[k] || k; }
 function colLabel(c) { return state.lang === 'fa' ? (c.label_fa || c.label_en || c.name) : (c.label_en || c.name); }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
@@ -999,13 +1123,24 @@ async function apiFetch(path, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
   if (state.apiKey) headers['Authorization'] = 'Bearer ' + state.apiKey;
   if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, Object.assign({}, opts, { headers }));
-  const data = await res.json().catch(() => ({}));
+  let res;
+  try {
+    const longRequest = /ai_search|chat|db\//.test(path);
+    res = await fetch(path, { ...opts, headers, signal: AbortSignal.timeout(longRequest ? 310000 : 65000) });
+  } catch (err) {
+    throw new Error(err.name === 'TimeoutError'
+      ? local('The request timed out. Try a smaller dataset or check the database connection.', 'مهلت درخواست تمام شد. اتصال را بررسی کنید یا داده کمتری انتخاب کنید.')
+      : local('Cannot reach the report server. Check the server address and connection.', 'ارتباط با سرور گزارش برقرار نشد. نشانی و اتصال را بررسی کنید.'));
+  }
+  const data = await res.json().catch(() => null);
   if (res.status === 401) {
     openModal('key-modal');
-    throw new Error('API key required');
+    throw new Error(local('Enter a valid API key.', 'کلید API معتبر وارد کنید.'));
   }
-  if (!res.ok) throw new Error((data.error && data.error.message) || data.error || ('HTTP ' + res.status));
+  if (!data || !res.ok || data.error) {
+    const reason = data?.error?.message || data?.error || local('Invalid server response. Check the API address.', 'پاسخ سرور معتبر نیست. نشانی API را بررسی کنید.');
+    throw new Error(`HTTP ${res.status} · ${reason}`);
+  }
   return data;
 }
 
@@ -1027,6 +1162,20 @@ function updateStaticLabels() {
   const traceBtn = document.getElementById('toggle-trace-btn');
   if (traceBtn) traceBtn.textContent = t('traceBtn');
   document.getElementById('search-input').placeholder = state.searchMode === 'ai' ? t('searchPlaceholderAI') : t('searchPlaceholderRow');
+  const labels = {
+    'fm-title':'Add filter','fm-col-lbl':'Column','fm-op-lbl':'Condition','fm-val-lbl':'Value',
+    'cm-title':'Choose columns','dbm-title':'Data sources','dbm-sub':'Choose a sample database, import a file or connect to a database.',
+    'chart-modal-title':'Chart settings','chart-modal-sub':'Choose two grouping columns to include every combination, even when the count is zero.',
+    'lbl-chart-type':'Chart type','lbl-chart-agg':'Aggregation','lbl-chart-label':'Group by','lbl-chart-label2':'Second group (optional)',
+    'lbl-chart-val':'Value','lbl-chart-cartesian':'Include missing combinations as zero','lbl-chart-title-in':'Chart title',
+    'lbl-chart-extra':'Extra details (optional)','lbl-chart-sort':'Sort by',
+    'ec-cancel':'Cancel','ec-apply':'Apply chart','drawer-title':'SQL assistant'
+  };
+  for (const [id,label] of Object.entries(labels)) {
+    const node = document.getElementById(id);
+    node.dataset.fa ??= node.textContent;
+    node.textContent = local(label,node.dataset.fa);
+  }
   const db = state.meta && state.meta.database;
   if (db) {
     const dbLabel = state.lang === 'fa' ? (db.label_fa || db.label) : db.label;
@@ -1078,6 +1227,9 @@ function formatModelLabel(rawModel, gpuName) {
 /* ---------------- BOOT & QUERY ---------------- */
 async function loadMeta(autoSetLang = false) {
   const meta = await apiFetch('/api/ui/meta');
+  if (!Array.isArray(meta.database?.tables)) throw new Error(local('Missing table metadata.', 'اطلاعات جدول موجود نیست.'));
+  state.failure = null;
+  document.getElementById('catalog-btn').hidden = meta.database.db_type !== 'oracle';
   state.meta = meta;
   const g = meta.gpu || {};
   const shortModel = formatModelLabel(meta.model, g.vram_total_mb ? g.name : '');
@@ -1086,6 +1238,9 @@ async function loadMeta(autoSetLang = false) {
   document.getElementById('model-pill').title = fullModel;
 
   const db = meta.database || {};
+  const append = document.querySelector('#up-mode option[value="append"]');
+  append.disabled = db.source_kind !== 'uploaded' || !db.path?.startsWith('uploaded://');
+  if (append.disabled) document.getElementById('up-mode').value = 'replace';
   const dbPill = document.getElementById('db-pill');
   dbPill.classList.toggle('oracle', db.db_type === 'oracle');
   const dbLabel = state.lang === 'fa' ? (db.label_fa || db.label) : db.label;
@@ -1112,6 +1267,13 @@ async function loadMeta(autoSetLang = false) {
   renderOracleSchemaChips(db.available_schemas || []);
 
   if (!tables.length) {
+    ++requestId;
+    state.view = 'report';
+    state.filters = [];
+    state.chartConfig = null;
+    state.aiBanner = null;
+    state.searchText = state.customSql = '';
+    document.getElementById('search-input').value = '';
     state.table = '';
     state.lastResult = null;
     if (db.db_type === 'oracle') {
@@ -1134,7 +1296,7 @@ async function loadMeta(autoSetLang = false) {
   }
   tsel.value = state.table;
   renderBuiltinDbCards();
-  await resetReport(false);
+  await resetReport();
 }
 
 async function resetReport(clearSearch = true) {
@@ -1152,13 +1314,42 @@ async function resetReport(clearSearch = true) {
   state.showTrace = false;
   state.visibleColumns = tmeta ? tmeta.column_meta.map(c => c.name) : [];
   if (clearSearch) {
+    if (state.searchMode.startsWith('col:')) state.searchMode = 'row';
     state.searchText = '';
     document.getElementById('search-input').value = '';
   }
   await fetchReport();
 }
 
+let requestId = 0;
+function failurePanel(detail, startup) {
+  const oracle = state.meta?.database?.db_type === 'oracle';
+  const advice = startup ? local('Could not load data sources. Check that the report server is running.', 'منابع داده بارگیری نشد. اجرای سرور را بررسی کنید.')
+    : /ORA-00942|ORA-01031/.test(detail) ? local('Check the schema owner and SELECT permission for this table.', 'مالک جدول و مجوز SELECT را بررسی کنید.')
+    : /ORA-031|DPY-4011|DPI-1080/.test(detail) ? local('The Oracle session ended. Reconnect in Data sources.', 'اتصال اوراکل قطع شد. دوباره متصل شوید.')
+    : oracle ? local('Oracle could not read this page. Try another table or reset the filters.', 'خواندن داده اوراکل ممکن نشد. جدول دیگری انتخاب یا فیلترها را حذف کنید.')
+    : local('The query failed. Review the filters or reset the report.', 'اجرای گزارش ناموفق بود. فیلترها را بررسی یا گزارش را بازنشانی کنید.');
+  return `<div class="notice" role="alert"><strong>${esc(advice)}</strong>
+    <details open><summary>${local('Details','جزئیات')}</summary><div dir="auto">${esc(detail)}</div></details>
+    <button class="btn primary" onclick="${startup ? 'startApp()' : 'fetchReport()'}">${local('Retry','تلاش دوباره')}</button>
+    ${startup ? '' : '<button class="btn" onclick="resetReport()">'+esc(t('resetReport'))+'</button>'}</div>`;
+}
+async function startApp() {
+  state.failure = null;
+  renderWorkspace();
+  try { await loadMeta(true); }
+  catch (ex) {
+    state.failure = {detail:ex.message, startup:true};
+    renderWorkspace();
+  }
+}
 async function fetchReport() {
+  const id = ++requestId;
+  state.failure = null;
+  if (state.aiBanner?.loading || state.aiBanner?.isError) state.aiBanner = null;
+  state.lastResult = null;
+  preview.close();
+  renderAll();
   if (!state.table) { renderAll(); return; }
   const rowSearch = (state.searchMode !== 'ai' && state.searchText.trim())
     ? { column: state.searchMode.startsWith('col:') ? state.searchMode.slice(4) : '', query: state.searchText.trim() }
@@ -1181,19 +1372,34 @@ async function fetchReport() {
         custom_sql: state.customSql,
       })
     });
+    if (id !== requestId) return;
+    if (!Array.isArray(res.rows)) throw new Error(local('Missing report rows.', 'ردیف‌های گزارش موجود نیست.'));
+    state.page = res.page || 1;
     state.lastResult = res;
+    if (state.view === 'chart' && !res.chart) {
+      state.view = 'report';
+      state.aiBanner = {text:local('There are no groups to chart. Check the filters and grouping columns.', 'گروهی برای نمودار وجود ندارد. فیلترها و ستون‌ها را بررسی کنید.'),isError:true};
+    }
     state.filters = res.filters || [];
     if (!state.visibleColumns.length && res.visible_columns) state.visibleColumns = res.visible_columns;
   } catch (ex) {
-    state.lastResult = { table: state.table, columns: [], visible_columns: [], rows: [], total_rows: 0, page: 1, total_pages: 1 };
-    state.aiBanner = { text: 'DB Query Error: ' + ex.message, isError: true };
+    if (id !== requestId) return;
+    state.failure = {detail:ex.message, startup:false};
   }
   renderAll();
 }
 
 async function runAISearch(promptText, opts = {}) {
   const q = (promptText ?? document.getElementById('search-input').value).trim();
-  if (!q || state.busy) return;
+  if (!q) {
+    document.getElementById('search-input').focus();
+    state.aiBanner = {text:local('Enter a question or choose a suggestion.', 'پرسش را وارد یا از پیشنهادها انتخاب کنید.')};
+    renderBanner();
+    return;
+  }
+  if (state.busy || !state.table) return;
+  const id = ++requestId;
+  state.failure = null;
   const clarCtx = opts.clarificationContext || state.pendingClarification || null;
   state.searchText = q;
   document.getElementById('search-input').value = q;
@@ -1222,6 +1428,9 @@ async function runAISearch(promptText, opts = {}) {
         resolved_plan: opts.resolvedPlan || null,
       })
     });
+    if (id !== requestId) return;
+    if (!Array.isArray(res.rows)) throw new Error(local('Missing report rows.', 'ردیف‌های گزارش موجود نیست.'));
+    state.page = res.page || 1;
     state.lastResult = res;
     // Always sync applied filters/grid state even when pausing for chart-grouping clarification
     if (Array.isArray(res.filters)) state.filters = res.filters;
@@ -1243,8 +1452,8 @@ async function runAISearch(promptText, opts = {}) {
     } else {
       state.pendingClarification = null;
       state.customSql = res.custom_sql || '';
-      if (res.chart_config) state.chartConfig = res.chart_config;
-      state.view = res.view || 'report';
+      state.chartConfig = res.chart_config || null;
+      state.view = res.view !== 'chart' && res.chart?.cartesian_product ? 'groups' : res.view || 'report';
       state.aiBanner = {
         text: `${res.ai_answer || (state.lang === 'fa' ? 'گزارش با هوش مصنوعی به‌روزرسانی شد.' : 'Report updated with AI.')} (${res.ai_latency_s}s)`,
         isError: false,
@@ -1253,12 +1462,14 @@ async function runAISearch(promptText, opts = {}) {
       };
     }
   } catch (ex) {
+    if (id !== requestId) return;
     state.pendingClarification = null;
-    state.aiBanner = { text: 'AI Error: ' + ex.message, isError: true };
+    state.aiBanner = { text: local('AI request failed. Check the model service or use Row Search. ', 'درخواست هوش مصنوعی ناموفق بود. سرویس مدل را بررسی یا از جستجوی ردیف استفاده کنید. ') + ex.message, isError: true };
+    if (!state.lastResult) state.failure = {detail:ex.message, startup:false};
   } finally {
     state.busy = false;
     if (runBtn) runBtn.disabled = false;
-    renderAll();
+    if (id === requestId) renderAll();
   }
 }
 
@@ -1302,42 +1513,66 @@ function renderSearchPills() {
     <button type="button" class="ir-pill ai-pill ${state.searchMode === 'ai' ? 'active' : ''}" onclick="setSearchMode('ai')">${esc(t('searchWithAI'))}</button>
     <button type="button" class="ir-pill ${state.searchMode === 'row' ? 'active' : ''}" onclick="setSearchMode('row')">${esc(t('rowSearch'))}</button>
   `;
-  cols.slice(0, 10).forEach(c => {
+  cols.forEach(c => {
     const modeId = 'col:' + c.name;
-    html += `<button type="button" class="ir-pill ${state.searchMode === modeId ? 'active' : ''}" onclick="setSearchMode('${esc(modeId)}')">${esc(colLabel(c))}</button>`;
+    html += `<button type="button" class="ir-pill ${state.searchMode === modeId ? 'active' : ''}" data-mode="${esc(modeId)}" onclick="setSearchMode(this.dataset.mode)">${esc(colLabel(c))}</button>`;
   });
-  document.getElementById('search-pills').innerHTML = html;
+  const strip = document.getElementById('search-pills');
+  strip.innerHTML = html;
+  const active = strip.querySelector('.active');
+  if (active) strip.scrollLeft += active.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth-active.offsetWidth)/2;
 }
 
-function setSearchMode(mode) {
+function setSearchMode(mode, refresh = true) {
+  const switching = (mode === 'ai') !== (state.searchMode === 'ai');
+  const hadSearch = state.searchMode !== 'ai' && state.searchText.trim();
+  if (switching) {
+    state.searchText = '';
+    document.getElementById('search-input').value = '';
+  }
   state.searchMode = mode;
   updateStaticLabels();
   renderSearchPills();
   document.getElementById('search-input').focus();
-  if (mode !== 'ai' && state.searchText.trim()) {
+  if (refresh && hadSearch) {
     state.page = 1;
     fetchReport();
   }
 }
 
+function matrixDimensions() {
+  const domains = new Map();
+  for (const f of state.filters) {
+    if (f.enabled === false || !['eq','in'].includes(f.op)) continue;
+    const values = f.op === 'eq' ? [f.value] : Array.isArray(f.value) ? f.value : String(f.value).split(/[,،]/);
+    if (!domains.has(f.column)) domains.set(f.column,new Set());
+    for (const value of values) domains.get(f.column).add(String(value).trim());
+  }
+  return [...domains.keys()].filter(col => domains.get(col).size > 1);
+}
 function renderViewTabs() {
+  const matrix = state.lastResult?.chart?.matrix_rows?.length;
+  if (state.view === 'groups' && state.lastResult && !matrix) state.view = 'report';
   const hasChart = !!(state.chartConfig && state.chartConfig.enabled);
   let html = `
     <button type="button" class="view-tab ${state.view === 'report' ? 'active' : ''}" onclick="switchView('report')">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-      ${esc(t('reportTab'))}
+      ${esc(matrix ? local('Rows','ردیف‌ها') : t('reportTab'))}
     </button>
   `;
+  if (matrix) {
+    html += `<button class="view-tab ${state.view === 'groups' ? 'active' : ''}" onclick="switchView('groups')">${local('Groups','گروه‌ها')}</button>`;
+  }
   if (hasChart) {
     html += `
-      <span class="view-tab ${state.view === 'chart' ? 'active' : ''}" onclick="switchView('chart')">
+      <span tabindex="0" role="button" class="view-tab ${state.view === 'chart' ? 'active' : ''}" onclick="switchView('chart')">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         ${esc(t('chartTab'))}
         <button type="button" class="tab-close" onclick="event.stopPropagation();closeChartTab();" title="Close Chart">&times;</button>
       </span>
     `;
   } else {
-    html += `<button type="button" class="view-tab" onclick="openEditChartModal()">${esc(t('newChart'))}</button>`;
+    html += `<button type="button" class="view-tab" onclick="openEditChartModal()">${esc(matrixDimensions().length === 2 ? local('+ Compare groups','+ مقایسه گروه‌ها') : t('newChart'))}</button>`;
   }
   document.getElementById('view-tabs').innerHTML = html;
 }
@@ -1442,7 +1677,9 @@ function renderBanner() {
   const rcPill = document.getElementById('row-count-pill');
   if (rcPill && state.lastResult && typeof state.lastResult.total_rows === 'number') {
     rcPill.style.display = 'inline-flex';
-    rcPill.textContent = `${state.lastResult.total_rows} ${t('rowsBadge')}`;
+    rcPill.textContent = state.view !== 'report' && state.lastResult.chart
+      ? state.lastResult.chart.labels.length + local(' groups',' گروه')
+      : `${state.lastResult.total_rows}${state.lastResult.total_is_lower_bound ? '+' : ''} ${t('rowsBadge')}`;
   } else if (rcPill) {
     rcPill.style.display = 'none';
   }
@@ -1485,21 +1722,25 @@ function renderBanner() {
 function renderWorkspace() {
   const body = document.getElementById('workspace-body');
   const res = state.lastResult;
+  if (state.failure) {
+    body.innerHTML = failurePanel(state.failure.detail, state.failure.startup);
+    return;
+  }
   if (!res) {
     const db = state.meta && state.meta.database;
     if (db && !(db.tables || []).length) {
       const schemas = db.available_schemas || [];
       body.innerHTML = `<div class="empty-state" style="flex-direction:column;gap:10px;">
         <div><strong>${esc(state.lang === 'fa' ? 'جدولی در این اسکیما یافت نشد.' : 'No accessible tables found in this schema.')}</strong></div>
-        ${schemas.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;">${schemas.slice(0, 10).map(s => `<button type="button" class="btn sm" onclick="switchOracleSchema('${esc(s)}')">${esc(s)}</button>`).join('')}</div>` : ''}
+        ${schemas.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;">${schemas.slice(0, 10).map(s => `<button type="button" class="btn sm" data-schema="${esc(s)}" onclick="switchOracleSchema(this.dataset.schema)">${esc(s)}</button>`).join('')}</div>` : ''}
       </div>`;
       return;
     }
-    body.innerHTML = `<div class="empty-state"><span class="spinner"></span></div>`;
+    body.innerHTML = `<div class="empty-state" role="status"><span class="spinner"></span> &nbsp; ${local('Loading…','در حال بارگیری…')}</div>`;
     return;
   }
 
-  if (state.view === 'chart' && res.chart) {
+  if (state.view !== 'report' && res.chart) {
     const ch = res.chart;
     const hasExtra = Array.isArray(ch.extra_values) && ch.extra_values.some(Boolean);
     const hasMatrix = Array.isArray(ch.matrix_rows) && ch.matrix_rows.length && Array.isArray(ch.group_columns) && ch.group_columns.length >= 2;
@@ -1507,7 +1748,7 @@ function renderWorkspace() {
       ? `<span class="attr-chip" style="background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE;">${esc(state.lang === 'fa' ? 'ضرب دکارتی: ' : 'Cartesian: ')}${esc(ch.cartesian_formula)}</span>`
       : '';
     body.innerHTML = `
-      <div class="chart-view">
+      <div class="chart-view ${state.view === 'groups' ? 'groups' : ''}">
         <div class="chart-topbar">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn" onclick="openEditChartModal()">
@@ -1527,7 +1768,7 @@ function renderWorkspace() {
             </select>
             <button type="button" class="btn sm" onclick="resizeChart(-50)" title="Smaller">-</button>
             <button type="button" class="btn sm" onclick="resizeChart(50)" title="Larger">+</button>
-            <select id="export-fmt-sel" class="ir-select" style="height:30px;min-width:74px;font-size:12px;" title="Image Format">
+            <select id="export-fmt-sel" onchange="document.getElementById('export-scale-sel').disabled=this.value==='svg'" class="ir-select" style="height:30px;min-width:74px;font-size:12px;" title="Image Format">
               <option value="png">PNG</option>
               <option value="jpeg">JPEG</option>
               <option value="webp">WebP</option>
@@ -1540,16 +1781,16 @@ function renderWorkspace() {
             </select>
             <button type="button" class="btn sm primary" onclick="exportChartSelected()">${esc(state.lang === 'fa' ? 'دانلود تصویر' : 'Export')}</button>
             <button type="button" class="btn sm" onclick="copyChartImage()" title="${esc(state.lang === 'fa' ? 'کپی تصویر' : 'Copy Image')}">${esc(state.lang === 'fa' ? 'کپی' : 'Copy')}</button>
-            <button type="button" class="btn sm" onclick="exportJson()">JSON</button>
+            <button type="button" class="btn sm" onclick="exportChartData()">JSON</button>
           </div>
         </div>
         <div class="chart-canvas-wrap">
-          <canvas id="report-chart-canvas" height="${state.chartHeight}"></canvas>
+          <canvas role="img" aria-label="${esc(ch.title)}" aria-describedby="chart-table" id="report-chart-canvas" height="${state.chartHeight}"></canvas>
         </div>
-        <div class="chart-breakdown">
+        <div class="chart-breakdown" id="chart-table">
           <div class="chart-breakdown-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <span>${esc(t('breakdownHdr'))} (${hasMatrix ? ch.matrix_rows.length : ch.labels.length})</span>
-            ${cartBadge}
+            ${hasMatrix ? `<button class="btn sm" onclick="exportCsv()">${esc(t('exportCsv'))}</button>` : ''}
           </div>
           <div class="grid-wrap">
             <table class="ir-table">
@@ -1568,7 +1809,7 @@ function renderWorkspace() {
                   ? ch.matrix_rows.map(mr => `
                     <tr>
                       ${ch.group_columns.map(gc => `<td><strong>${esc(mr[gc])}</strong></td>`).join('')}
-                      <td>${esc(mr.VALUE)}</td>
+                      <td>${esc(mr[ch.metric_key || 'VALUE'])}</td>
                     </tr>
                   `).join('')
                   : ch.labels.map((lbl, i) => `
@@ -1585,7 +1826,7 @@ function renderWorkspace() {
         </div>
       </div>
     `;
-    drawChart('report-chart-canvas', ch, state.chartHeight);
+    if (state.view === 'chart') drawChart('report-chart-canvas', ch, state.chartHeight);
     return;
   }
 
@@ -1596,24 +1837,26 @@ function renderWorkspace() {
   const rows = res.rows || [];
 
   if (!rows.length) {
-    body.innerHTML = `<div class="empty-state">${esc(t('noRows'))}</div>`;
+    body.innerHTML = `<div class="notice">${esc(t('noRows'))} <button class="btn" onclick="resetReport()">${esc(t('resetReport'))}</button></div>`;
     return;
   }
 
   body.innerHTML = `
-    <div class="grid-wrap">
-      <table class="ir-table">
+    <div class="grid-wrap" tabindex="0">
+      <table class="ir-table records">
         <thead>
           <tr>
+            <th scope="col">${local('View','نمایش')}</th>
             ${cols.map(c => {
               const arrow = state.sortBy === c.name ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
-              return `<th onclick="sortByColumn('${esc(c.name)}')">${esc(colLabel(c))}${arrow}</th>`;
+              return `<th scope="col" aria-sort="${arrow ? (state.sortDir === 'desc' ? 'descending' : 'ascending') : 'none'}"><button data-col="${esc(c.name)}" onclick="sortByColumn(this.dataset.col)">${esc(colLabel(c))}${arrow || ' ⇅'}</button></th>`;
             }).join('')}
           </tr>
         </thead>
         <tbody>
-          ${rows.map(r => `
-            <tr>
+          ${rows.map((r,i) => `
+            <tr onclick="if (!window.getSelection().toString() || event.target.closest('button')) showRecord(${i})">
+              <td><button class="peek" title="${local('Preview row','پیش‌نمایش ردیف')} ${(res.start_row||1)+i}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></td>
               ${cols.map(c => `<td>${formatCell(c.name, r[c.name])}</td>`).join('')}
             </tr>
           `).join('')}
@@ -1638,7 +1881,8 @@ function renderFooter() {
   const res = state.lastResult;
   const el = document.getElementById('ir-footer');
   if (!res) { el.innerHTML = ''; return; }
-  const rangeTxt = res.total_rows ? `${res.start_row} - ${res.end_row} (${res.total_rows})` : '0';
+  if (state.view !== 'report' && res.chart) { el.innerHTML = ''; return; }
+  const rangeTxt = res.total_rows ? `${res.start_row} - ${res.end_row} (${res.total_rows}${res.total_is_lower_bound ? '+' : ''})` : '0';
   el.innerHTML = `
     <div class="pager-btns">
       <span>${esc(rangeTxt)}</span>
@@ -1709,14 +1953,32 @@ function renderAiSuggestions() {
   }
   document.getElementById('ai-suggest-menu').innerHTML = `
     <div class="dropdown-hdr">${esc(t('aiExamplesHdr'))}</div>
-    ${prompts.map(p => `<button type="button" class="dropdown-item" onclick="closeMenus();setSearchMode('ai');runAISearch(${JSON.stringify(p).replace(/"/g, '&quot;')});">${esc(p)}</button>`).join('')}
+    ${prompts.map(p => `<button type="button" class="dropdown-item" onclick="closeMenus();setSearchMode('ai',false);runAISearch(this.textContent);">${esc(p)}</button>`).join('')}
   `;
 }
 
 /* ---------------- INTERACTIONS ---------------- */
-function closeMenus() { document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('open')); }
-function openModal(id) { document.getElementById(id).classList.add('open'); }
-function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function closeMenus() {
+  document.querySelectorAll('.dropdown-menu.open').forEach(m => {
+    m.classList.remove('open');
+    m.previousElementSibling.setAttribute('aria-expanded','false');
+  });
+}
+function openModal(id) {
+  const modal = document.getElementById(id);
+  modal.returnFocus = document.activeElement?.closest('.dropdown-menu')?.previousElementSibling || document.activeElement;
+  modal.classList.add('open');
+  modal.setAttribute('role','dialog');
+  modal.setAttribute('aria-modal','true');
+  modal.querySelector('h3').id ||= id+'-title';
+  modal.setAttribute('aria-labelledby',modal.querySelector('h3').id);
+  modal.querySelector('input:not([type=hidden]),select,button')?.focus({preventScroll:true});
+}
+function closeModal(id) {
+  const modal = document.getElementById(id);
+  modal.classList.remove('open');
+  modal.returnFocus?.focus({preventScroll:true});
+}
 function switchView(v) { state.view = v; renderAll(); }
 function closeChartTab() { state.chartConfig = null; state.view = 'report'; fetchReport(); }
 function toggleSql() { state.showSql = !state.showSql; renderBanner(); }
@@ -1726,6 +1988,7 @@ function removeFilter(idx) { state.filters.splice(idx, 1); state.page = 1; fetch
 function clearRowSearch() { state.searchText = ''; document.getElementById('search-input').value = ''; state.page = 1; fetchReport(); }
 function clearCustomSql() { state.customSql = ''; state.page = 1; fetchReport(); }
 function sortByColumn(col) {
+  state.page = 1;
   if (state.sortBy === col) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
   else { state.sortBy = col; state.sortDir = 'asc'; }
   fetchReport();
@@ -1749,11 +2012,13 @@ function saveCurrentReportPrompt() {
   list.push({
     id, name: name.trim(),
     view: state.view, filters: state.filters, sortBy: state.sortBy, sortDir: state.sortDir,
+    searchMode: state.searchMode, searchText: state.searchMode === 'ai' ? '' : state.searchText, customSql: state.customSql,
     visibleColumns: state.visibleColumns, chartConfig: state.chartConfig, pageSize: state.pageSize
   });
   persistSavedReports(list);
   state.savedReportId = id;
   renderSavedReportsDropdown();
+  renderActionsMenu();
 }
 
 function deleteSelectedReport() {
@@ -1769,7 +2034,10 @@ function openEditChartModal() {
   const cols = tmeta.column_meta || [];
   const numCols = cols.filter(c => c.is_numeric);
   const defaultCat = cols.find(c => !c.is_numeric && !/^ID$/i.test(c.name) && !/_(ID|CODE|NO|NUM|NUMBER)$/i.test(c.name)) || cols.find(c => !c.is_numeric) || cols[0];
-  const cfg = state.chartConfig || { type: 'pie', aggregation: 'count', label_column: defaultCat.name, value_column: '*', extra_column: '', sort_by: 'value_desc', title: '' };
+  const dimensions = matrixDimensions();
+  const cfg = state.chartConfig || (dimensions.length === 2
+    ? {type:'bar', aggregation:'count', label_column:dimensions[0],secondary_label_column:dimensions[1]}
+    : { type: 'pie', aggregation: 'count', label_column: defaultCat.name, value_column: '*', extra_column: '', sort_by: 'value_desc', title: '' });
 
   document.getElementById('ec-type').value = cfg.type || 'pie';
   document.getElementById('ec-agg').value = cfg.aggregation || 'count';
@@ -1780,12 +2048,13 @@ function openEditChartModal() {
   const numHtml = (numCols.length ? numCols : cols).map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))} (${esc(c.name)})</option>`).join('');
 
   document.getElementById('ec-label').innerHTML = optsHtml;
-  document.getElementById('ec-label').value = cfg.label_column || (cols[0] && cols[0].name) || '';
+  const actualName = name => cols.find(c => c.name.toLowerCase() === String(name).toLowerCase())?.name;
+  document.getElementById('ec-label').value = actualName(cfg.label_column) || defaultCat.name;
 
   const lbl2El = document.getElementById('ec-label2');
   if (lbl2El) {
     lbl2El.innerHTML = `<option value="">${esc(t('extraColNone'))}</option>` + optsHtml;
-    lbl2El.value = cfg.secondary_label_column || '';
+    lbl2El.value = actualName(cfg.secondary_label_column) || '';
   }
   const cartEl = document.getElementById('ec-cartesian');
   if (cartEl) cartEl.checked = cfg.cartesian_product !== false;
@@ -1817,6 +2086,13 @@ function syncEditChartVisibility() {
 document.getElementById('ec-type').addEventListener('change', syncEditChartVisibility);
 document.getElementById('chart-form').addEventListener('submit', async e => {
   e.preventDefault();
+  const second = document.getElementById('ec-label2');
+  if (second.value && second.value === document.getElementById('ec-label').value) {
+    second.setCustomValidity(local('Choose a different column for the second group.', 'ستون متفاوتی را برای گروه دوم انتخاب کنید.'));
+    second.reportValidity();
+    second.setCustomValidity('');
+    return;
+  }
   state.chartConfig = {
     enabled: true,
     type: document.getElementById('ec-type').value,
@@ -1844,17 +2120,28 @@ function openFilterModal() {
   document.getElementById('fm-col').innerHTML = tmeta.column_meta.map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))}</option>`).join('');
   document.getElementById('fm-op').value = 'eq';
   document.getElementById('fm-val').value = '';
+  document.getElementById('fm-val').setCustomValidity('');
   document.getElementById('fm-val-wrap').style.display = 'block';
   openModal('filter-modal');
 }
 document.getElementById('fm-op').addEventListener('change', e => {
+  document.getElementById('fm-val').setCustomValidity('');
   document.getElementById('fm-val-wrap').style.display = (e.target.value === 'is_null' || e.target.value === 'is_not_null') ? 'none' : 'block';
 });
 document.getElementById('filter-form').addEventListener('submit', async e => {
   e.preventDefault();
   const col = document.getElementById('fm-col').value;
   const op = document.getElementById('fm-op').value;
-  const val = (op === 'is_null' || op === 'is_not_null') ? null : document.getElementById('fm-val').value;
+  let val = (op === 'is_null' || op === 'is_not_null') ? null : document.getElementById('fm-val').value;
+  if (op === 'in') {
+    val = [...new Set(val.split(/[,،]/).map(v=>v.trim()).filter(Boolean))];
+    if (!val.length || val.length > 50) {
+      const field = document.getElementById('fm-val');
+      field.setCustomValidity(local('Enter 1 to 50 comma-separated values.', '۱ تا ۵۰ مقدار با کاما وارد کنید.'));
+      field.reportValidity();
+      return;
+    }
+  }
   state.filters.push({ id: 'm_' + Date.now(), column: col, op, value: val, enabled: true, label: '' });
   state.page = 1;
   closeModal('filter-modal');
@@ -1877,7 +2164,14 @@ function openColsModal() {
 document.getElementById('cols-form').addEventListener('submit', e => {
   e.preventDefault();
   const checked = Array.from(document.querySelectorAll('#cm-list input:checked')).map(i => i.value);
-  if (checked.length) state.visibleColumns = checked;
+  if (!checked.length) {
+    const first = document.querySelector('#cm-list input');
+    first.setCustomValidity(local('Select at least one column.', 'حداقل یک ستون انتخاب کنید.'));
+    first.reportValidity();
+    first.closest('#cm-list').onchange = () => first.setCustomValidity('');
+    return;
+  }
+  state.visibleColumns = checked;
   closeModal('cols-modal');
   renderWorkspace();
 });
@@ -1887,7 +2181,7 @@ function renderBuiltinDbCards() {
   const dbs = (state.meta && state.meta.builtin_databases) || [];
   const curId = state.meta && state.meta.database && state.meta.database.db_id;
   document.getElementById('dbtab-builtin').innerHTML = dbs.map(d => `
-    <div class="db-card ${curId === d.id ? 'active' : ''}" onclick="switchBuiltinDb('${esc(d.id)}')">
+    <div tabindex="0" role="button" class="db-card ${curId === d.id ? 'active' : ''}" data-id="${esc(d.id)}" onclick="switchBuiltinDb(this.dataset.id)">
       <div>
         <div style="font-weight:700;font-size:13px;">${esc(state.lang === 'fa' ? d.label_fa : d.label_en)}</div>
         <div style="font-size:11.5px;color:var(--muted);">${esc(d.id)}</div>
@@ -1916,9 +2210,34 @@ function renderOracleSchemaChips(schemas) {
   if (!schemas || !schemas.length) { wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
   wrap.style.display = 'block';
   wrap.innerHTML = `<div style="font-size:11.5px;font-weight:600;color:var(--soft);margin-bottom:4px;">Accessible schemas with tables:</div>
-    <div style="display:flex;flex-wrap:wrap;gap:5px;">${schemas.slice(0, 12).map(s => `<button type="button" class="btn sm" onclick="switchOracleSchema('${esc(s)}')">${esc(s)}</button>`).join('')}</div>`;
+    <div style="display:flex;flex-wrap:wrap;gap:5px;">${schemas.slice(0, 12).map(s => `<button type="button" class="btn sm" data-schema="${esc(s)}" onclick="switchOracleSchema(this.dataset.schema)">${esc(s)}</button>`).join('')}</div>`;
 }
 
+function openCatalog() {
+  document.getElementById('catalog-owner').value = state.meta.database.owner;
+  document.getElementById('catalog-search').value = state.meta.database.search || '';
+  document.getElementById('catalog-msg').className = 'modal-msg';
+  openModal('catalog-modal');
+  document.getElementById('catalog-search').focus();
+}
+document.getElementById('catalog-form').onsubmit = async event => {
+  event.preventDefault();
+  const msg = document.getElementById('catalog-msg');
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    await apiFetch('/api/ui/db/oracle_switch_schema', {method:'POST', body:JSON.stringify({
+      schema:document.getElementById('catalog-owner').value,
+      search:document.getElementById('catalog-search').value.trim()
+    })});
+    state.table = '';
+    await loadMeta(false);
+    closeModal('catalog-modal');
+  } catch (err) {
+    msg.className = 'modal-msg err';
+    msg.textContent = err.message;
+  } finally { button.disabled = false; }
+};
 async function switchOracleSchema(schemaName) {
   const msg = document.getElementById('db-msg');
   try {
@@ -1930,6 +2249,8 @@ async function switchOracleSchema(schemaName) {
     closeModal('db-modal');
   } catch (ex) {
     if (msg) { msg.textContent = ex.message; msg.className = 'modal-msg err'; }
+    state.aiBanner = {text:ex.message,isError:true};
+    renderBanner();
   }
 }
 
@@ -1966,10 +2287,13 @@ let _selectedUploadFile = null;
   const nm = document.getElementById('up-file-name');
   if (!dz || !inp) return;
   const pick = f => {
+    inp.value = '';
     _selectedUploadFile = f || null;
+    if (f) document.getElementById('up-paste-text').value = '';
     nm.textContent = f ? `${f.name} (${(f.size / 1024).toFixed(1)} KB)` : '';
   };
-  dz.addEventListener('click', () => inp.click());
+  document.getElementById('up-paste-text').oninput = () => pick(null);
+  dz.addEventListener('click', e => { if (e.target !== inp) inp.click(); });
   inp.addEventListener('change', () => pick(inp.files && inp.files[0]));
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; dz.style.background = '#EFF6FF'; });
   dz.addEventListener('dragleave', () => { dz.style.borderColor = 'var(--border-strong)'; dz.style.background = '#F8FAFC'; });
@@ -2000,6 +2324,10 @@ document.getElementById('dbtab-upload').addEventListener('submit', async e => {
   try {
     let res;
     if (_selectedUploadFile) {
+      if (_selectedUploadFile.size > 50*1024*1024) throw new Error('Choose a file of 50 MB or less.');
+      if (!document.getElementById('up-file').accept.split(',').includes('.'+_selectedUploadFile.name.split('.').pop().toLowerCase())) throw new Error('Unsupported file. Choose one of the listed formats.');
+      msg.className = 'modal-msg ok';
+      msg.textContent = 'Importing '+_selectedUploadFile.name+'…';
       const b64 = await readFileAsBase64(_selectedUploadFile);
       res = await apiFetch('/api/ui/db/upload_file', {
         method: 'POST',
@@ -2022,7 +2350,7 @@ document.getElementById('dbtab-upload').addEventListener('submit', async e => {
     document.getElementById('up-paste-text').value = '';
     state.table = res.imported_tables[0] || '';
     await loadMeta(false);
-    setTimeout(() => closeModal('db-modal'), 650);
+    closeModal('db-modal');
   } catch (ex) {
     msg.textContent = ex.message; msg.className = 'modal-msg err';
   } finally { btn.disabled = false; }
@@ -2034,6 +2362,8 @@ document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
   const msg = document.getElementById('db-msg');
   btn.disabled = true; msg.className = 'modal-msg';
   try {
+    msg.className = 'modal-msg ok';
+    msg.textContent = 'Connecting and reading Oracle tables and views…';
     const res = await apiFetch('/api/ui/db/connect', {
       method: 'POST',
       body: JSON.stringify({
@@ -2045,6 +2375,8 @@ document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
         wallet_password: document.getElementById('ora-wallet-pass').value,
       })
     });
+    document.getElementById('ora-pass').value = '';
+    document.getElementById('ora-wallet-pass').value = '';
     if (res.warning) {
       msg.textContent = res.warning;
       msg.className = 'modal-msg err';
@@ -2057,7 +2389,7 @@ document.getElementById('dbtab-oracle').addEventListener('submit', async e => {
       renderOracleSchemaChips([]);
       state.table = '';
       await loadMeta(false);
-      setTimeout(() => closeModal('db-modal'), 700);
+      closeModal('db-modal');
     }
   } catch (ex) {
     msg.textContent = ex.message; msg.className = 'modal-msg err';
@@ -2115,6 +2447,11 @@ function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct) {
   });
 }
 
+function groupAxisMax(chart, values) {
+  const peak = Math.max(...values, 1);
+  return chart.aggregation === 'count' ? Math.ceil(peak / 4) * 4 : peak * 1.18;
+}
+
 function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = false) {
   const titlePad = includeTitle && chart.title ? 34 : 0;
   const totalH = height + titlePad;
@@ -2147,7 +2484,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
   // Grouped multi-series Bar / HorizontalBar / Line rendering for 2D Cartesian product charts
   if (series && (type === 'bar' || type === 'horizontalBar' || type === 'line')) {
     const allVals = series.flatMap(s => (s.values || []).map(v => Number(v) || 0));
-    const maxV = Math.max(...allVals, 1) * 1.18;
+    const maxV = groupAxisMax(chart, allVals);
     const legH = 26;
     ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif';
     let lx = 24;
@@ -2167,7 +2504,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       for (let i = 0; i <= 4; i++) {
         const x = padL + (pW * i) / 4;
         ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
-        ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), x, padT + pH + 16);
+        ctx.fillText(Number(((maxV / 4) * i).toFixed(2)), x, padT + pH + 16);
       }
       const gSlot = pH / pLabels.length, subH = Math.min(22, (gSlot * 0.78) / series.length);
       pLabels.forEach((pl, pi) => {
@@ -2192,7 +2529,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
     for (let i = 0; i <= 4; i++) {
       const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
-      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
+      ctx.fillText(Number(((maxV / 4) * i).toFixed(2)), padL - 8, y + 4);
     }
 
     if (type === 'line') {
@@ -2333,7 +2670,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
     for (let i = 0; i <= 4; i++) {
       const x = padL + (pW * i) / 4;
       ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + pH); ctx.stroke();
-      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), x, padT + pH + 16);
+      ctx.fillText(Number(((maxV / 4) * i).toFixed(2)), x, padT + pH + 16);
     }
     const slot = pH / labels.length, barH = Math.min(30, slot * 0.64);
     labels.forEach((lbl, i) => {
@@ -2351,7 +2688,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
     for (let i = 0; i <= 4; i++) {
       const y = padT + pH - (pH * i) / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(width - padR, y); ctx.stroke();
-      ctx.fillText(((maxV / 4) * i).toFixed(maxV >= 10 ? 0 : 1), padL - 8, y + 4);
+      ctx.fillText(Number(((maxV / 4) * i).toFixed(2)), padL - 8, y + 4);
     }
     const pts = values.map((v, i) => ({
       x: padL + (labels.length > 1 ? (pW * i) / (labels.length - 1) : pW / 2),
@@ -2422,7 +2759,7 @@ function drawChart(id, chart, height) {
   const canvas = document.getElementById(id);
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
-  const width = Math.max(Math.min(canvas.parentElement.clientWidth - 24, 960), 340);
+  const width = Math.max(Math.min(canvas.parentElement.clientWidth - 24, 960), chart.type === 'horizontalBar' ? 268 : 220);
   drawChartOnCanvas(canvas, chart, width, height, dpr, false);
 }
 
@@ -2461,7 +2798,7 @@ function buildChartSvg(chart, width, height) {
   };
 
   if (series && (type === 'bar' || type === 'horizontalBar' || type === 'line')) {
-    const maxV = Math.max(...series.flatMap(s => (s.values || []).map(v => Number(v) || 0)), 1) * 1.18;
+    const maxV = groupAxisMax(chart, series.flatMap(s => s.values));
     let lx = 24;
     series.forEach((s, si) => {
       els.push(`<rect x="${lx}" y="6" width="11" height="11" fill="${PALETTE[si % PALETTE.length]}"/>`);
@@ -2644,6 +2981,10 @@ function buildChartSvg(chart, width, height) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalH}" viewBox="0 0 ${width} ${totalH}">\n${els.join('\n')}\n</svg>`;
 }
 
+function exportChartData() {
+  const chart = state.lastResult.chart;
+  dl(state.table+'_chart.json', JSON.stringify(chart.matrix_rows?.length ? chart.matrix_rows : chart, null, 2), 'application/json');
+}
 function exportChartSelected() {
   const fmt = (document.getElementById('export-fmt-sel') || {}).value || 'png';
   const scale = Number((document.getElementById('export-scale-sel') || {}).value || 2);
@@ -2654,7 +2995,7 @@ function exportChartAs(format = 'png', scale = 2) {
   const ch = state.lastResult && state.lastResult.chart;
   if (!ch) return;
   const live = document.getElementById('report-chart-canvas');
-  const w = live ? Math.max(live.clientWidth || 840, 480) : 840;
+  const w = live ? Math.max(live.clientWidth || 840, 840) : 840;
   const h = state.chartHeight || 370;
   const baseName = `${(state.table || 'chart').toLowerCase()}_${ch.type || 'chart'}`;
 
@@ -2668,11 +3009,14 @@ function exportChartAs(format = 'png', scale = 2) {
   const mimeMap = { png: 'image/png', jpeg: 'image/jpeg', jpg: 'image/jpeg', webp: 'image/webp' };
   const mime = mimeMap[format] || 'image/png';
   const ext = format === 'jpg' ? 'jpeg' : format;
-  const url = off.toDataURL(mime, 0.94);
-  const a = document.createElement('a');
-  a.download = `${baseName}.${ext}`;
-  a.href = url;
-  a.click();
+  off.toBlob(blob => {
+    if (!blob || blob.type !== mime) {
+      state.aiBanner = {text:local('This browser cannot encode that format. Try PNG or SVG.', 'این قالب پشتیبانی نمی‌شود. PNG یا SVG را انتخاب کنید.'),isError:true};
+      renderBanner();
+      return;
+    }
+    dl(`${baseName}.${ext}`,blob,mime);
+  },mime,0.94);
 }
 
 function exportChartPng() { exportChartAs('png', 2); }
@@ -2681,7 +3025,7 @@ async function copyChartImage() {
   const ch = state.lastResult && state.lastResult.chart;
   if (!ch || !navigator.clipboard || typeof ClipboardItem === 'undefined') { exportChartAs('png', 2); return; }
   const live = document.getElementById('report-chart-canvas');
-  const w = live ? Math.max(live.clientWidth || 840, 480) : 840;
+  const w = live ? Math.max(live.clientWidth || 840, 840) : 840;
   const off = document.createElement('canvas');
   drawChartOnCanvas(off, ch, w, state.chartHeight || 370, 2, true);
   off.toBlob(async blob => {
@@ -2696,17 +3040,20 @@ async function copyChartImage() {
   }, 'image/png');
 }
 function exportJson() {
-  const rows = (state.lastResult && state.lastResult.rows) || [];
+  if (state.view !== 'report' && state.lastResult?.chart) return exportChartData();
+  const rows = state.lastResult?.rows || [];
   dl((state.table || 'report').toLowerCase() + '.json', JSON.stringify(rows, null, 2), 'application/json');
 }
 function exportCsv() {
-  const rows = (state.lastResult && state.lastResult.rows) || [];
+  const matrix = state.view !== 'report' && state.lastResult?.chart?.matrix_rows;
+  const rows = matrix?.length ? matrix : state.lastResult?.rows || [];
   if (!rows.length) return;
-  const cols = state.visibleColumns.length ? state.visibleColumns : Object.keys(rows[0]);
-  const csvTxt = '\uFEFF' + [cols.join(',')].concat(rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(','))).join('\n');
+  const cols = matrix?.length || !state.visibleColumns.length ? Object.keys(rows[0]) : state.visibleColumns;
+  const quote = value => '"' + String(value ?? '').replace(/"/g,'""') + '"';
+  const csvTxt = '\uFEFF' + [cols.map(quote).join(',')].concat(rows.map(r => cols.map(c => quote(r[c])).join(','))).join('\r\n');
   dl((state.table || 'report').toLowerCase() + '.csv', csvTxt, 'text/csv;charset=utf-8');
 }
-function dl(name, txt, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: mime })); a.download = name; a.click(); }
+function dl(name, txt, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: mime })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href),30000); }
 
 /* ---------------- SLIDE-OVER AI CHAT / AGENT / DOCS DRAWER ---------------- */
 function toggleChatDrawer(open) {
@@ -2842,6 +3189,11 @@ document.getElementById('saved-report-sel').addEventListener('change', e => {
   const found = loadSavedReports().find(r => r.id === id);
   if (!found) return;
   state.savedReportId = id;
+  state.searchMode = found.searchMode || 'ai';
+  state.searchText = found.searchText || '';
+  state.customSql = found.customSql || '';
+  state.aiBanner = state.pendingClarification = null;
+  document.getElementById('search-input').value = state.searchText;
   state.view = found.view || 'report';
   state.filters = found.filters || [];
   state.sortBy = found.sortBy || '';
@@ -2861,9 +3213,19 @@ document.getElementById('close-banner-btn').addEventListener('click', () => {
   state.aiBanner = null; state.pendingClarification = null; state.showTrace = false; renderBanner();
 });
 document.addEventListener('keydown', e => {
+  const activeModal = document.querySelector('.modal-bg.open');
+  if (activeModal && e.key === 'Tab') {
+    const nodes = [...activeModal.querySelectorAll('input,textarea,button,select,summary,[tabindex="0"]')].filter(n=>n.getClientRects().length && !n.disabled);
+    const edge = e.shiftKey ? nodes[0] : nodes.at(-1);
+    if (document.activeElement === edge) {
+      e.preventDefault();
+      (e.shiftKey ? nodes.at(-1) : nodes[0])?.focus();
+    }
+  }
   if (e.key === 'Escape') {
+    if (preview.open) return;
     closeMenus();
-    document.querySelectorAll('.modal-bg.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('.modal-bg.open').forEach(m => closeModal(m.id));
     toggleChatDrawer(false);
   }
 });
@@ -2877,20 +3239,34 @@ window.addEventListener('resize', () => {
   }, 150);
 });
 
-document.getElementById('actions-btn').addEventListener('click', e => {
-  e.stopPropagation();
-  const m = document.getElementById('actions-menu');
-  const open = !m.classList.contains('open');
-  closeMenus();
-  if (open) m.classList.add('open');
-});
-document.getElementById('ai-suggest-btn').addEventListener('click', e => {
-  e.stopPropagation();
-  const m = document.getElementById('ai-suggest-menu');
-  const open = !m.classList.contains('open');
-  closeMenus();
-  if (open) m.classList.add('open');
-});
+for (const name of ['actions', 'ai-suggest']) {
+  const btn = document.getElementById(name+'-btn');
+  const menu = document.getElementById(name+'-menu');
+  btn.setAttribute('aria-controls',menu.id);
+  btn.setAttribute('aria-expanded','false');
+  btn.addEventListener('click', event => {
+    event.stopPropagation();
+    const open = !menu.classList.contains('open');
+    closeMenus();
+    if (!open) return;
+    const rect = btn.getBoundingClientRect();
+    const width = Math.min(innerWidth-20, name === 'actions' ? 240 : 336);
+    const x = state.lang === 'fa' ? rect.left : rect.right-width;
+    const below = innerHeight - rect.bottom;
+    const above = below < 340 && rect.top > below;
+    Object.assign(menu.style, {
+      width:width+'px', left:Math.max(10,Math.min(innerWidth-width-10,x))+'px',
+      top:above ? 'auto' : (rect.bottom+5)+'px',
+      bottom:above ? (innerHeight-rect.top+5)+'px' : 'auto',
+      maxHeight:Math.max(80,(above ? rect.top : below)-15)+'px'
+    });
+    menu.classList.add('open');
+    btn.setAttribute('aria-expanded','true');
+  });
+}
+window.addEventListener('resize',closeMenus);
+window.addEventListener('scroll',closeMenus);
+document.querySelector('.main-wrap').addEventListener('scroll',closeMenus);
 document.addEventListener('click', () => closeMenus());
 
 document.getElementById('key-form').addEventListener('submit', async e => {
@@ -2900,13 +3276,24 @@ document.getElementById('key-form').addEventListener('submit', async e => {
     await loadMeta(true);
     sessionStorage.setItem('local_llm_key', state.apiKey);
     closeModal('key-modal');
-  } catch {
+  } catch (ex) {
     const m = document.getElementById('key-msg');
-    m.textContent = 'Invalid API key.'; m.className = 'modal-msg err';
+    m.textContent = ex.message; m.className = 'modal-msg err';
   }
 });
 
-loadMeta(true).catch(() => {});
+for (const selector of ['#db-pill','#upload-dropzone']) {
+  const node = document.querySelector(selector);
+  node.tabIndex = 0;
+  node.setAttribute('role','button');
+}
+document.addEventListener('keydown', event => {
+  if (event.target.matches('[role=button]') && ['Enter',' '].includes(event.key)) {
+    event.preventDefault();
+    event.target.click();
+  }
+});
+startApp();
 </script>
 </body>
 </html>

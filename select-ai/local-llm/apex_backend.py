@@ -316,6 +316,8 @@ def _is_binary_only_type(dtype: str) -> bool:
 
 
 def _json_safe(val):
+    if isinstance(val, float) and not math.isfinite(val):
+        return str(val)
     if val is None or isinstance(val, (str, int, float, bool)):
         return val
     if isinstance(val, decimal.Decimal):
@@ -333,13 +335,7 @@ def _json_safe(val):
             s = str(chunk)
             return (s + "…") if len(s) >= 500 else s
         except Exception:
-            try:
-                raw = val.read()
-                if isinstance(raw, bytes):
-                    return f"<BLOB {len(raw)} bytes>"
-                return str(raw)[:500]
-            except Exception:
-                return "<LOB>"
+            return "<LOB unavailable>"
     return str(val)
 
 
@@ -1095,11 +1091,21 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
             if v2 not in d2:
                 d2.append(v2)
             val_map[(v1, v2)] = round(float(r.get(val_key, 0) or 0), 2)
+        # Only complete distinct grouped pairs. Never collapse duplicate detail records.
+        count_metric = re.search(r"COUNT|CNT|FREQUENCY|تعداد", val_key, re.I)
+        complete = (len(val_map) == len(rows) and len(d1) * len(d2) <= 60 and len(keys) == 3
+                    and (count_metric or len(val_map) == len(d1) * len(d2)))
+        if complete:
+            rows = [{g1: a, g2: b, val_key: val_map.get((a, b), 0.0)}
+                    for a, b in itertools.product(d1, d2)]
         labels = [f"{r.get(g1, '')} × {r.get(g2, '')}" for r in rows]
         values = [round(float(r.get(val_key, 0) or 0), 2) for r in rows]
-        series = [{"name": s, "values": [val_map.get((p, s), 0.0) for p in d1]} for s in d2] if len(d1) * len(d2) <= 60 else []
-        formula = f"{len(d1)} × {len(d2)} = {len(d1) * len(d2)}" if len(d1) * len(d2) == len(rows) else ""
-        matrix_rows = [{g1: str(r.get(g1, "")), g2: str(r.get(g2, "")), "VALUE": round(float(r.get(val_key, 0) or 0), 2)} for r in rows]
+        series = [{"name": s, "values": [val_map.get((p, s), 0.0) for p in d1]} for s in d2] if complete else []
+        formula = f"{len(d1)} × {len(d2)} = {len(rows)}" if complete else ""
+        metric_key = "VALUE"
+        while metric_key in group_keys:
+            metric_key = "_" + metric_key
+        matrix_rows = [{g1: str(r.get(g1, "")), g2: str(r.get(g2, "")), metric_key: value} for r, value in zip(rows, values)]
         label_key = f"{g1} × {g2}"
     else:
         g1 = str_keys[0] if str_keys else keys[0]
@@ -1166,6 +1172,7 @@ def _infer_chart(rows: list[dict], question: str, forced_type: str | None = None
         out["primary_labels"] = d1
         out["series"] = series
         out["matrix_rows"] = matrix_rows
+        out["metric_key"] = metric_key
         out["cartesian_product"] = bool(formula)
         out["cartesian_formula"] = formula
     return out
@@ -1303,7 +1310,7 @@ class ApexSelectAIBackend:
                 pass
         self._sqlite_temp_path = None
 
-    def _introspect_oracle_schema(self, conn, schema_owner: str, login_user: str = "") -> tuple[str, list[dict], list[str]]:
+    def _introspect_oracle_schema(self, conn, schema_owner: str, login_user: str = "", search: str = "") -> tuple[str, list[dict], list[str]]:
         """
         Memory-safe, fast Oracle schema introspection:
           - Uses USER_TABLES/USER_TAB_COLUMNS when owner == login user (much faster on large DBs).
@@ -1313,70 +1320,32 @@ class ApexSelectAIBackend:
         """
         owner = schema_owner.upper()
         use_user_views = bool(login_user) and owner == login_user.strip().upper()
-        major_ver = self._oracle_major_version(conn)
         cur = conn.cursor()
         cur.arraysize = 100
         try:
-            # 1. Fetch capped table list with dictionary NUM_ROWS (instant O(1))
-            if use_user_views:
-                if major_ver >= 12:
-                    cur.execute(
-                        "SELECT table_name, num_rows FROM user_tables "
-                        "WHERE table_name NOT LIKE 'BIN$%' ORDER BY table_name FETCH FIRST 60 ROWS ONLY"
-                    )
-                else:
-                    cur.execute(
-                        "SELECT table_name, num_rows FROM ("
-                        "SELECT table_name, num_rows FROM user_tables "
-                        "WHERE table_name NOT LIKE 'BIN$%' ORDER BY table_name) WHERE ROWNUM <= 60"
-                    )
-            else:
-                if major_ver >= 12:
-                    cur.execute(
-                        "SELECT table_name, num_rows FROM all_tables "
-                        "WHERE owner = :owner AND table_name NOT LIKE 'BIN$%' "
-                        "ORDER BY table_name FETCH FIRST 60 ROWS ONLY",
-                        {"owner": owner},
-                    )
-                else:
-                    cur.execute(
-                        "SELECT table_name, num_rows FROM ("
-                        "SELECT table_name, num_rows FROM all_tables "
-                        "WHERE owner = :owner AND table_name NOT LIKE 'BIN$%' ORDER BY table_name) WHERE ROWNUM <= 60",
-                        {"owner": owner},
-                    )
-            obj_rows: dict[str, dict] = {}
-            for tname, nrows in cur.fetchmany(60):
-                obj_rows[tname] = {"type": "table", "rows": int(nrows) if nrows is not None else None}
-
-            # 2. Fetch capped view list if room remains
-            rem = max(0, 60 - len(obj_rows))
-            if rem > 0:
-                try:
-                    if use_user_views:
-                        if major_ver >= 12:
-                            cur.execute(
-                                f"SELECT view_name FROM user_views ORDER BY view_name FETCH FIRST {rem} ROWS ONLY"
-                            )
-                        else:
-                            cur.execute(
-                                f"SELECT view_name FROM (SELECT view_name FROM user_views ORDER BY view_name) WHERE ROWNUM <= {rem}"
-                            )
-                    else:
-                        if major_ver >= 12:
-                            cur.execute(
-                                f"SELECT view_name FROM all_views WHERE owner = :owner ORDER BY view_name FETCH FIRST {rem} ROWS ONLY",
-                                {"owner": owner},
-                            )
-                        else:
-                            cur.execute(
-                                f"SELECT view_name FROM (SELECT view_name FROM all_views WHERE owner = :owner ORDER BY view_name) WHERE ROWNUM <= {rem}",
-                                {"owner": owner},
-                            )
-                    for (vname,) in cur.fetchmany(rem):
-                        obj_rows.setdefault(vname, {"type": "view", "rows": None})
-                except Exception:
-                    pass
+            # Filter names before the cap, including views in large schemas.
+            prefix = "user" if use_user_views else "all"
+            owner_filter = "" if use_user_views else "owner = :owner AND "
+            binds = {} if use_user_views else {"owner": owner}
+            match = ""
+            if search:
+                match = "WHERE INSTR(UPPER(obj_name), UPPER(:term)) > 0 "
+                binds["term"] = search
+            cur.execute(
+                "SELECT obj_name, num_rows, kind FROM ("
+                "SELECT obj_name, num_rows, kind FROM ("
+                f"SELECT table_name obj_name, num_rows, 'table' kind FROM {prefix}_tables "
+                f"WHERE {owner_filter}table_name NOT LIKE 'BIN$%' UNION ALL "
+                f"SELECT view_name, NULL, 'view' FROM {prefix}_views WHERE {owner_filter}1=1"
+                f") {match}ORDER BY kind, obj_name) WHERE ROWNUM <= 60",
+                binds,
+            )
+            obj_rows = {
+                name: {"type": kind, "rows": int(count) if count is not None else None}
+                for name, count, kind in cur.fetchmany(60)
+            }
+            if search and not obj_rows:
+                raise ValueError(f"No table or view matching '{search}' in {owner}. Check the object name or owner.")
 
             # 3. If schema is empty, discover accessible schemas so the UI can show one-click pills!
             available_schemas: list[str] = []
@@ -1387,23 +1356,19 @@ class ApexSelectAIBackend:
                         "'ORDDATA','ORDSYS','MDSYS','OLAPSYS','APPQOSSYS','DBSFWUSER','GGSYS','GSMADMIN_INTERNAL',"
                         "'LBACSYS','OJVMSYS','REMOTE_SCHEDULER_AGENT','SI_INFORMTN_SCHEMA','AUDSYS','VECSYS'"
                     )
-                    if major_ver >= 12:
-                        cur.execute(
-                            f"SELECT owner FROM all_tables WHERE owner NOT IN ({sys_excl}) "
-                            "GROUP BY owner ORDER BY COUNT(*) DESC FETCH FIRST 15 ROWS ONLY"
-                        )
-                    else:
-                        cur.execute(
-                            f"SELECT owner FROM (SELECT owner FROM all_tables WHERE owner NOT IN ({sys_excl}) "
-                            "GROUP BY owner ORDER BY COUNT(*) DESC) WHERE ROWNUM <= 15"
-                        )
+                    cur.execute(
+                        "SELECT owner FROM (SELECT owner FROM ("
+                        "SELECT owner FROM all_tables UNION ALL SELECT owner FROM all_views"
+                        f") WHERE owner NOT IN ({sys_excl}) GROUP BY owner ORDER BY COUNT(*) DESC) "
+                        "WHERE ROWNUM <= 15"
+                    )
                     available_schemas = [r[0] for r in cur.fetchmany(15) if r and r[0]]
                 except Exception:
                     available_schemas = []
                 return "", [], available_schemas
 
             # 4. Fetch columns ONLY for the capped object list (no expensive full-schema comments join!)
-            target_names = sorted(obj_rows.keys())[:60]
+            target_names = list(obj_rows)
             by_table: dict[str, list[tuple]] = {t: [] for t in target_names}
             bind_names = {f"t{i}": nm for i, nm in enumerate(target_names)}
             in_clause = ", ".join(f":{k}" for k in bind_names)
@@ -1421,9 +1386,10 @@ class ApexSelectAIBackend:
                     f"WHERE owner = :owner AND table_name IN ({in_clause}) ORDER BY table_name, column_id",
                     params_col,
                 )
-            for tname, cname, dtype in cur.fetchall():
-                if tname in by_table:
-                    by_table[tname].append((cname, dtype))
+            while batch := cur.fetchmany(100):
+                for tname, cname, dtype in batch:
+                    if tname in by_table:
+                        by_table[tname].append((cname, dtype))
 
             # Optional fast comments fetch only for small schemas (<= 25 tables)
             comments_map: dict[tuple[str, str], str] = {}
@@ -1527,9 +1493,13 @@ class ApexSelectAIBackend:
             new_conn.call_timeout = 25000  # 25s cap prevents runaway Oracle queries from freezing RAM/threads
         except Exception:
             pass
-        owner = (schema or user).strip().upper()
+        owner = ((schema or "").strip() or user).upper()
         major_ver = self._oracle_major_version(new_conn)
-        ddl, tables_meta, available_schemas = self._introspect_oracle_schema(new_conn, owner, login_user=user)
+        try:
+            ddl, tables_meta, available_schemas = self._introspect_oracle_schema(new_conn, owner, login_user=user)
+        except Exception as exc:
+            new_conn.close()
+            raise RuntimeError(f"Oracle login succeeded but catalog discovery failed for {owner}. Check dictionary access and timeouts. {exc}") from exc
 
         with self.lock:
             if self.oracle_conn is not None:
@@ -1574,16 +1544,19 @@ class ApexSelectAIBackend:
             ) if not tables_meta else "",
         }
 
-    def switch_oracle_schema(self, schema: str) -> dict:
+    def switch_oracle_schema(self, schema: str, search: str = "") -> dict:
         if self.oracle_conn is None or self.oracle_info is None:
             raise ValueError("No active Oracle connection.")
         owner = (schema or "").strip().upper()
         if not owner:
             raise ValueError("Schema owner is required.")
-        ddl, tables_meta, available_schemas = self._introspect_oracle_schema(
-            self.oracle_conn, owner, login_user=self.oracle_info.get("user", "")
-        )
         with self.lock:
+            if self.oracle_conn is None:
+                raise ValueError("Reconnect to Oracle and retry.")
+            ddl, tables_meta, available_schemas = self._introspect_oracle_schema(
+                self.oracle_conn, owner, login_user=self.oracle_info.get("user", ""), search=search.strip()
+            )
+            self.oracle_info["search"] = search.strip()
             self.oracle_info["owner"] = owner
             self.oracle_info["schema_ddl"] = ddl
             self.oracle_info["tables"] = tables_meta
@@ -1626,6 +1599,8 @@ class ApexSelectAIBackend:
             if (mode == "append" and self.sqlite_file_conn is not None and self.sqlite_file_info and self.sqlite_file_info.get("source_kind") == "uploaded")
             else None
         )
+        if mode == "append" and (not existing_conn or self._sqlite_temp_path or filename.lower().endswith((".db", ".sqlite", ".sqlite3"))):
+            raise ValueError("Append requires a writable imported dataset and a tabular file. Use Replace to open a SQLite file.")
         conn, tmp_path, imported_names = di.import_file_into_sqlite(
             filename=filename,
             raw_bytes=raw_bytes,
@@ -1817,15 +1792,20 @@ class ApexSelectAIBackend:
         with self.lock:
             if self.oracle_conn is not None:
                 cur = self.oracle_conn.cursor()
-                cur.arraysize = max(1, min(int(max_rows or 50), 50))
+                cur.arraysize = max(1, min(int(max_rows or 10), 10))
                 try:
                     if params:
                         cur.execute(q, params)
                     else:
                         cur.execute(q)
                     cols = [d[0] for d in (cur.description or [])]
-                    raw_rows = cur.fetchmany(max_rows)
-                    return [{cols[i]: _json_safe(r[i]) for i in range(len(cols))} for r in raw_rows]
+                    result = []
+                    while len(result) < max_rows:
+                        batch = cur.fetchmany(min(cur.arraysize, max_rows - len(result)))
+                        if not batch:
+                            break
+                        result.extend({key: _json_safe(v) for key, v in zip(cols, row)} for row in batch)
+                    return result
                 finally:
                     cur.close()
             else:
@@ -2160,10 +2140,21 @@ class ApexSelectAIBackend:
             chart_sql = self._oracle_limit_sql(base_sql, 60) if is_oracle else f"{base_sql} LIMIT 60"
             crows = self._run_select(chart_sql, params=params, max_rows=60)
 
+            def group_key(value, meta):
+                # Match numeric filter inputs such as 2 and 2.0 to the same bucket.
+                if meta["is_numeric"]:
+                    try:
+                        number = decimal.Decimal(str(value))
+                        if number.is_finite() and abs(number.adjusted()) < 100:
+                            return format(number.normalize(), "f")
+                    except decimal.InvalidOperation:
+                        pass
+                return str(value) if value is not None else "(Empty)"
+
             val_map: dict[tuple[str, ...], float] = {}
             observed_domains: list[list[str]] = [[] for _ in group_metas]
             for r in crows:
-                tup = tuple(str(r.get(f"G_{i}") if r.get(f"G_{i}") is not None else "(Empty)") for i in range(len(group_metas)))
+                tup = tuple(group_key(r.get(f"G_{i}"), gm) for i, gm in enumerate(group_metas))
                 val_map[tup] = round(float(r.get("VAL") or 0), 2)
                 for i, tv in enumerate(tup):
                     if tv not in observed_domains[i]:
@@ -2173,7 +2164,8 @@ class ApexSelectAIBackend:
             # so even zero-count combinations stay visible in the Cartesian product!
             domains: list[list[str]] = []
             for i, gm in enumerate(group_metas):
-                dom = list(filter_domains.get(gm["name"].upper()) or [])
+                explicit = filter_domains.get(gm["name"].upper()) or []
+                dom = list(dict.fromkeys(group_key(v, gm) for v in explicit))
                 if not dom:
                     dom = list(observed_domains[i])
                     if not dom and cartesian_enabled:
@@ -2192,9 +2184,11 @@ class ApexSelectAIBackend:
                     for ov in observed_domains[i]:
                         if ov not in dom:
                             dom.append(ov)
-                domains.append(dom[:12])
+                domains.append(dom)
 
             expected_combos = math.prod(len(d) for d in domains) if domains and all(domains) else 0
+            if cartesian_enabled and expected_combos > 60:
+                raise ValueError(f"{expected_combos} combinations exceed the 60-group chart limit. Narrow the filters or disable all combinations.")
             use_cartesian = cartesian_enabled and 0 < expected_combos <= 60
             if use_cartesian:
                 combos = list(itertools.product(*domains))
@@ -2217,15 +2211,18 @@ class ApexSelectAIBackend:
             group_lbls = [gm["label_fa"] if lang == "fa" else gm["label_en"] for gm in group_metas]
             labels = [" × ".join(tup) for tup, _ in combo_rows]
             values = [v for _, v in combo_rows]
+            metric_key = "VALUE"
+            while metric_key in group_cols:
+                metric_key = "_" + metric_key
             matrix_rows = [
-                {**{group_cols[i]: tup[i] for i in range(len(group_cols))}, "VALUE": v}
+                {**{group_cols[i]: tup[i] for i in range(len(group_cols))}, metric_key: v}
                 for tup, v in combo_rows
             ]
 
             # Build grouped bar/line series when exactly 2 attributes
             series = []
             primary_labels = []
-            if len(group_metas) == 2 and domains[0] and domains[1] and expected_combos <= 60:
+            if len(group_metas) == 2 and use_cartesian:
                 primary_labels = list(domains[0])
                 for s_val in domains[1]:
                     series.append(
@@ -2262,6 +2259,7 @@ class ApexSelectAIBackend:
                 "primary_labels": primary_labels,
                 "series": series,
                 "matrix_rows": matrix_rows,
+                "metric_key": metric_key,
                 "cartesian_product": use_cartesian,
                 "cartesian_expected": expected_combos if use_cartesian else len(combo_rows),
                 "cartesian_formula": formula,
@@ -2356,6 +2354,22 @@ class ApexSelectAIBackend:
             "show_labels": bool(chart_config.get("show_labels", True)),
         }, chart_sql
 
+    @staticmethod
+    def _preview_projection(table_meta: dict) -> str:
+        fields = []
+        for col in table_meta["column_meta"]:
+            name = '"' + col["name"].replace('"', '""') + '"'
+            dtype = col["type"].upper()
+            if col.get("is_binary"):
+                fields.append(f"'<BINARY>' AS {name}")
+            elif dtype in ("CLOB", "NCLOB"):
+                fields.append(f"DBMS_LOB.SUBSTR({name}, 500, 1) AS {name}")
+            elif col.get("is_lob") or dtype in ("VECTOR", "JSON"):
+                fields.append(f"'<preview unavailable>' AS {name}")
+            else:
+                fields.append(name)
+        return ", ".join(fields)
+
     def run_report_query(self, payload: dict) -> dict:
         t0 = time.time()
         is_oracle = self.oracle_conn is not None
@@ -2409,6 +2423,13 @@ class ApexSelectAIBackend:
             if op not in SUPPORTED_FILTER_OPS:
                 continue
             val = f.get("value")
+            if op == "eq" and isinstance(val, list):
+                op = "in"
+            if op == "in":
+                if not isinstance(val, list):
+                    val = [v.strip() for v in str(val or "").replace("،", ",").split(",") if v.strip()]
+                if not val or len(val) > 50:
+                    raise ValueError("Choose between 1 and 50 values for an IN filter.")
             lbl = f.get("label") or _format_filter_label(col_meta, op, val, lang=lang)
             normalized_filters.append(
                 {
@@ -2424,14 +2445,11 @@ class ApexSelectAIBackend:
         row_search = payload.get("row_search") or None
         where_sql, params = self._build_where_clause(table_meta, normalized_filters, row_search, is_oracle)
 
-        # Total row count (on huge unfiltered Oracle tables, prefer dictionary NUM_ROWS / bounded count)
-        approx_rows = table_meta.get("rows") if is_oracle else None
-        if is_oracle and not where_sql and isinstance(approx_rows, int) and approx_rows > 100000:
-            total_rows = approx_rows
-        else:
+        # Oracle statistics can be absent or stale. Fetch a lookahead row instead
+        # of blocking the first page on a COUNT(*) scan (especially for views).
+        total_rows = 0
+        if not is_oracle:
             count_sql = f"SELECT COUNT(*) AS CNT FROM {tref}{where_sql}"
-            if is_oracle and isinstance(approx_rows, int) and approx_rows > 100000:
-                count_sql = f"SELECT COUNT(*) AS CNT FROM (SELECT 1 FROM {tref}{where_sql} WHERE ROWNUM <= 100001)"
             cnt_rows = self._run_select(count_sql, params=params, max_rows=1)
             total_rows = int(cnt_rows[0]["CNT"]) if cnt_rows else 0
 
@@ -2451,24 +2469,22 @@ class ApexSelectAIBackend:
         # Pagination (Oracle 12c+ OFFSET/FETCH, Oracle 11g ROWNUM fallback)
         page_size = max(5, min(100, int(payload.get("page_size") or 15)))
         total_pages = max(1, math.ceil(total_rows / page_size)) if total_rows else 1
-        page = max(1, min(total_pages, int(payload.get("page") or 1)))
+        page = max(1, int(payload.get("page") or 1))
+        if not is_oracle:
+            page = min(total_pages, page)
         offset = (page - 1) * page_size
 
-        # Avoid allocating huge Oracle BLOB/RAW binaries into memory on table grids
-        select_exprs = []
-        for c in table_meta["column_meta"]:
-            if is_oracle and c.get("is_binary"):
-                select_exprs.append(f"'<BINARY>' AS \"{c['name']}\"")
-            else:
-                select_exprs.append(f'"{c["name"]}"')
-        select_cols_sql = ", ".join(select_exprs)
-
         if is_oracle:
-            data_sql = self._oracle_limit_sql(f"SELECT {select_cols_sql} FROM {tref}{where_sql}{order_sql}", page_size, offset)
+            projection = self._preview_projection(table_meta)
+            data_sql = self._oracle_limit_sql(f"SELECT {projection} FROM {tref}{where_sql}{order_sql}", page_size + 1, offset)
+            rows = self._run_select(data_sql, params=params, max_rows=page_size + 1)
+            has_more = len(rows) > page_size
+            total_rows = offset + len(rows)
+            total_pages = page + int(has_more)
+            rows = rows[:page_size]
         else:
-            data_sql = f"SELECT {select_cols_sql} FROM {tref}{where_sql}{order_sql} LIMIT {page_size} OFFSET {offset}"
-
-        rows = self._run_select(data_sql, params=params, max_rows=page_size)
+            data_sql = f"SELECT * FROM {tref}{where_sql}{order_sql} LIMIT {page_size} OFFSET {offset}"
+            rows = self._run_select(data_sql, params=params, max_rows=page_size)
         chart_cfg = payload.get("chart_config") or None
         chart_data, chart_sql = self._compute_report_chart(
             table_meta,
@@ -2486,6 +2502,7 @@ class ApexSelectAIBackend:
             "visible_columns": vis_cols,
             "rows": rows,
             "total_rows": total_rows,
+            "total_is_lower_bound": is_oracle and has_more,
             "page": page,
             "page_size": page_size,
             "total_pages": total_pages,
@@ -2936,6 +2953,8 @@ class ApexSelectAIBackend:
             if op not in SUPPORTED_FILTER_OPS:
                 continue
             val = f.get("value")
+            if op == "eq" and isinstance(val, list):
+                op = "in"
             lbl = str(f.get("label") or "").strip() or _format_filter_label(cm, op, val, lang=lang)
             cleaned.append(
                 {
@@ -2948,6 +2967,25 @@ class ApexSelectAIBackend:
                 }
             )
         return cleaned
+
+    def _apply_matrix_plan(self, filters, chart, view, custom_sql=""):
+        if custom_sql or _normalize_chart_type(chart.get("type") or "bar") in ("scatter", "bubble"):
+            return
+        domains = self._extract_filter_domains(filters)
+        dims = [key for key, values in domains.items() if len(values) > 1]
+        if len(dims) != 2 or math.prod(len(domains[key]) for key in dims) > 60:
+            return
+        if view != "chart" and not chart.get("enabled"):
+            chart.update(type="bar", aggregation="count")
+        group = chart.get("group_by") or []
+        if isinstance(group, list) and len(group) == 2 and {str(k).upper() for k in group} == set(dims):
+            dims = group
+        elif str(chart.get("label_column") or "").upper() == dims[1]:
+            dims.reverse()
+        chart.update(enabled=True, label_column=dims[0], secondary_label_column=dims[1],
+                     group_by=dims, cartesian_product=True)
+        if chart.get("aggregation") == "none":
+            chart["aggregation"] = "count"
 
     def _merge_filters(self, cur_filters: list[dict], f_action: str, cleaned_new: list[dict]) -> list[dict]:
         act = (f_action or "keep").lower()
@@ -3436,7 +3474,7 @@ class ApexSelectAIBackend:
         reason_label: str,
     ) -> dict:
         col_lookup = {c["name"].lower(): c for c in table_meta["column_meta"]}
-        f_action = str(resolved_plan.get("filters_action") or "keep").lower()
+        f_action = str(resolved_plan.get("filters_action") or ("add" if resolved_plan.get("filters") else "keep")).lower()
         cleaned_new = self._clean_plan_filters(resolved_plan.get("filters"), col_lookup, lang)
         final_filters = self._merge_filters(cur_filters, f_action, cleaned_new)
 
@@ -3469,6 +3507,7 @@ class ApexSelectAIBackend:
             else cur_vis_cols
         )
 
+        self._apply_matrix_plan(final_filters, merged_chart, view)
         steps.append({"phase": "ambiguity", "label": reason_label, "status": "ok"})
         report_result = self.run_report_query(
             {
@@ -3486,7 +3525,7 @@ class ApexSelectAIBackend:
         steps.append(
             {
                 "phase": "sql",
-                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)} matching rows)",
+                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)}{'+' if report_result.get('total_is_lower_bound') else ''} matching rows)",
                 "latency_s": report_result.get("latency_s", 0),
                 "status": "ok",
             }
@@ -3805,7 +3844,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         steps.append({"phase": "llm", "label": f"Planned '{action}' via {self.model}", "latency_s": round(llm_dt, 2), "status": "ok"})
 
         # Clean & merge filters before handling clarify so unambiguous filters are applied immediately
-        f_action = str(plan.get("filters_action") or "keep").lower()
+        f_action = str(plan.get("filters_action") or ("add" if plan.get("filters") else "keep")).lower()
         cleaned_new = self._clean_plan_filters(plan.get("filters"), col_lookup, lang)
         final_filters = self._merge_filters(cur_filters, f_action, cleaned_new)
         filters_changed = (
@@ -3956,29 +3995,9 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         if custom_sql and not _is_readonly_select(custom_sql):
             custom_sql = ""
 
-        # Structural Cartesian-product auto-detection (purely mathematical, zero hardcoded names):
-        # When active filters constrain 2+ distinct attributes to 2+ values each (via IN / multi-eq)
-        # and the user requests a chart without already picking secondary_label_column, group across
-        # both constrained dimensions with cartesian_product=True so all |A| x |B| combinations appear!
-        filter_domains = self._extract_filter_domains(final_filters)
-        multi_val_cols = [col_up for col_up, vals in filter_domains.items() if len(vals) >= 2]
-        cartesian_auto_note = ""
-        if (
-            view == "chart"
-            and len(multi_val_cols) >= 2
-            and not merged_chart.get("secondary_label_column")
-            and not merged_chart.get("group_by")
-            and _normalize_chart_type(merged_chart.get("type") or "bar") not in ("scatter", "bubble")
-        ):
-            c1_meta = col_lookup.get(multi_val_cols[0].lower())
-            c2_meta = col_lookup.get(multi_val_cols[1].lower())
-            if c1_meta and c2_meta:
-                merged_chart["label_column"] = c1_meta["name"]
-                merged_chart["secondary_label_column"] = c2_meta["name"]
-                merged_chart["cartesian_product"] = True
-                n1, n2 = len(filter_domains[multi_val_cols[0]]), len(filter_domains[multi_val_cols[1]])
-                cartesian_auto_note = f"Cartesian product: {n1} × {n2} = {n1 * n2} combinations ({c1_meta['name']} × {c2_meta['name']})"
-                steps.append({"phase": "cartesian", "label": cartesian_auto_note, "status": "ok"})
+        # The model only needs to identify the filters. Compute the actual
+        # combinations in the report engine, including missing pairs.
+        self._apply_matrix_plan(final_filters, merged_chart, view, custom_sql)
 
         # Purely statistical post-plan chart-degeneracy check (zero hardcoded column names/keywords):
         # Catches charts grouping by a constant filtered column or an unmentioned 1-to-1 unique_key.
@@ -4081,7 +4100,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         steps.append(
             {
                 "phase": "sql",
-                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)} matching rows)",
+                "label": f"Verified query on {tname} ({report_result.get('total_rows', 0)}{'+' if report_result.get('total_is_lower_bound') else ''} matching rows)",
                 "latency_s": report_result.get("latency_s", 0),
                 "status": "ok",
             }
@@ -4097,9 +4116,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
             )
 
         assumptions = [str(a).strip() for a in (plan.get("assumptions") or []) if str(a).strip()][:4]
-        if cartesian_auto_note:
-            assumptions.insert(0, cartesian_auto_note)
-        elif report_result.get("chart") and report_result["chart"].get("cartesian_formula"):
+        if report_result.get("chart") and report_result["chart"].get("cartesian_formula"):
             assumptions.insert(0, f"Cartesian product: {report_result['chart']['cartesian_formula']} combinations")
         if clar_ctx:
             assumptions.insert(0, "Resolved from user clarification")
@@ -4238,6 +4255,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 "owner": self.oracle_info["owner"],
                 "dsn": self.oracle_info["dsn"],
                 "version": self.oracle_info.get("version", ""),
+                "search": self.oracle_info.get("search", ""),
                 "available_schemas": self.oracle_info.get("available_schemas") or [],
                 "default_table": tables[0]["name"] if tables else "",
                 "default_lang": "en",
@@ -4302,7 +4320,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         tmeta = self._resolve_table(table_name)
         tref = self._quote_table(tmeta["name"])
         if self.oracle_conn is not None:
-            sql = self._oracle_limit_sql(f"SELECT * FROM {tref}", 25)
+            sql = self._oracle_limit_sql(f"SELECT {self._preview_projection(tmeta)} FROM {tref}", 25)
             rows = self._run_select(sql, max_rows=25)
         else:
             rows = self._run_select(f"SELECT * FROM {tref} LIMIT 25", max_rows=25)

@@ -8,7 +8,7 @@ Run **Qwen4-35B-A3B** (~57B total parameters: 35B MoE / 3B active + 20.5B Engram
 - **Verifiable Output Attribution & Provenance:** Every AI answer displays a deterministic provenance strip (`✓ Verified on DB` / `✓ Verified (SQL Repaired)` / `? Clarification Needed` / `✓ Grounded in Docs`) with DB engine, queried table(s), verified row count, explicit assumptions, expandable **Trace** steps, and copyable **SQL** drawer.
 - **Live Removable Filter Chips:** AI commands and manual filters create toggleable, removable filter chips (e.g. `نام فارسی تهی نباشد ×`) applied live to both the table and chart.
 - **Report ↔ Chart Tabs & Edit Chart (`ویرایش نمودار`):** Switch between `گزارش` (`Report`) and `نمودار ×` (`Chart ×`), customize chart type (**all 9 types**: `pie`, `bar`, `horizontalBar`, `line`, `doughnut`, `polarArea`, `radar`, `scatter`, `bubble`), label/value columns, aggregation (`COUNT`/`SUM`/`AVG`/`MIN`/`MAX`), and optional **extra detail columns** (e.g., `PAGE_NUMBER`).
-- **Saved Reports, Column Sorting, Column Picker, Pagination, & Exports:** Save custom report views (`1. گزارش اصلی`), sort any column, pick visible columns, inspect generated SQL, and export CSV/JSON/PNG.
+- **Saved Reports, Column Sorting, Column Picker, Pagination, & Exports:** Save custom report views (`1. گزارش اصلی`), sort any column, pick visible columns, inspect generated SQL, and export CSV or JSON. Charts export as PNG, JPEG, WebP, or SVG.
 - **Slide-Over AI Assistant Drawer:** Multi-step ReAct Agent (`distinct_values_check`, `range_values_check`, `execute_sql`, `generate_chart`, `ask_clarification`) with multi-turn memory, 1-shot SQL self-repair, inline charts, and local RAG citations.
 
 ---
@@ -42,6 +42,32 @@ select-ai\local-llm\start_windows_server.bat
 
 ---
 
+## Preview, import, and compare data
+
+Start the proxy with `python openai_auth_proxy.py` from this folder and open
+`http://127.0.0.1:8000/` when using its default settings. A running model is
+only needed for AI requests. For Oracle and Parquet support, install
+`oracledb` and `pyarrow` in the Python environment running the proxy.
+
+- **Data sources → Import File** accepts CSV, TSV, XLSX, JSON, JSONL, NDJSON, XML, SQL, SQLite and Parquet. Uploads are limited to 50 MB. For text formats you can also paste records. Choose **Add as extra table(s)** to append to an imported, writable dataset. Use trusted SQL files only. Imports change the active source for everyone using the same proxy.
+- Click a row or use the eye button to inspect all its fields. Previous and Next move within the current page. Press Escape to close.
+- To reproduce a two-by-two comparison, paste the CSV below. Use **Actions → Add Filter → In List** twice. Select `A,B` for zone and `new,old` for status. Choose **Compare groups → Apply chart**.
+
+```csv
+zone,status,amount
+A,new,100
+A,new,200
+A,old,25
+B,new,70
+B,new,35
+```
+
+**Rows** shows the five source records. **Groups** shows four counts, including zero for B with old status. **Chart** displays those same counts and a breakdown. The chart editor lets you select two dimensions directly. Complete matrices are limited to 60 combinations. For AI reports, both constraints must be present in the model plan or the active filters.
+
+For chart images, select PNG, JPEG or WebP and a scale from 1× to 3×, then choose **Export**. SVG uses vector geometry. The breakdown has its own CSV export.
+
+Run the offline regression tests with `python -m unittest -v test_report_regressions`. The XLSX fixture uses openpyxl and the Parquet test uses PyArrow.
+
 ## Connecting to a Real Oracle Database
 
 ### Option 1: Directly in the Web UI (Easiest — Works with Any Oracle DB)
@@ -49,12 +75,14 @@ select-ai\local-llm\start_windows_server.bat
    ```cmd
    pip install oracledb
    ```
-2. Open `http://<LOCAL_SERVER_IP>:5000/` and click **Connect Oracle DB** in the top bar.
+2. Open `http://<LOCAL_SERVER_IP>:5000/` and choose **Data sources → Oracle DB**.
 3. Enter your **Username**, **Password**, and **DSN**:
    - **On-prem / VM / Oracle Free / 19c / 21c / 23ai:** `192.168.1.100:1521/FREEPDB1` (or `host:1521/orclpdb1`)
    - **Oracle Autonomous Database (TLS / Wallet-less):** copy the TLS connect string from OCI Console → Database Connection
    - **Oracle Autonomous Database (mTLS Wallet):** enter the TNS alias (e.g. `myadb_high`) and your extracted **Wallet Directory** path (e.g. `C:\oracle\wallet`)
 4. Click **Connect** — the server automatically discovers your Oracle schema tables & views (`ALL_TABLES`, `ALL_VIEWS`, `ALL_TAB_COLUMNS`) and switches to **Oracle SQL** (`FETCH FIRST N ROWS ONLY`).
+
+The catalog shows up to 60 matching tables and views at once. Use **Find table** to change schema or search by part of a name without reconnecting. If login succeeds but the schema is empty, select a suggested owner or check the account’s SELECT privileges. A row count ending in `+` is a lower bound. Browsing fetches one extra row to detect another page and avoids a full count. CLOB previews are limited to 500 characters, and binary fields use placeholders. Sorting or grouping can still require database work on a large table.
 
 You can also auto-connect at startup in `cmd.exe`:
 ```cmd
@@ -118,7 +146,7 @@ Deploy **Qwen4-35B-A3B** with Engram lazy-mmap offloading, **customizable GGUF w
 ```
 
 ### Real Local Oracle Database 23ai Free for Testing (Docker)
-Spin up a free, real **Oracle AI Database 23ai Free** instance locally (ARM64 & x86_64) in seconds and connect from the Web UI's **Connect DB → Oracle Database** tab (`DEMO` / `DemoPass123` / `127.0.0.1:1521/FREEPDB1`):
+Spin up a free, real **Oracle AI Database 23ai Free** instance locally (ARM64 & x86_64) in seconds and connect from the Web UI's **Data sources → Oracle DB** tab (`DEMO` / `DemoPass123` / `127.0.0.1:1521/FREEPDB1`):
 ```bash
 docker run -d --name oracle-23ai-free -p 127.0.0.1:1521:1521 \
   -e ORACLE_PASSWORD=OracleFreePass123 \

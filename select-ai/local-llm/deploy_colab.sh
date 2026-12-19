@@ -88,6 +88,8 @@ echo "[deploy] Uploading server, Interactive Report UI, and sample data..."
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/openai_auth_proxy.py" "/content/local-llm/openai_auth_proxy.py"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
+  "${SCRIPT_DIR}/data_importers.py" "/content/local-llm/data_importers.py"
+"${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/apex_backend.py" "/content/local-llm/apex_backend.py"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/apex_ui.html" "/content/local-llm/apex_ui.html"

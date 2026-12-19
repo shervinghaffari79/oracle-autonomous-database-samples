@@ -88,7 +88,9 @@ def _dedupe_names(names: list[str], fallback_prefix: str = "COL") -> list[str]:
 
 
 def decode_text_bytes(raw: bytes) -> str:
-    for enc in ("utf-8-sig", "utf-8", "utf-16", "cp1256", "latin-1"):
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    for enc in ("utf-8-sig", "cp1256", "latin-1"):
         try:
             return raw.decode(enc)
         except Exception:
@@ -144,7 +146,7 @@ def infer_sqlite_type(values: list) -> str:
 
     all_int = True
     all_real = True
-    for s in non_empty[:500]:
+    for s in non_empty:
         clean = s.replace(",", "")
         # Keep leading-zero strings (e.g. zip codes "00123", phone "0912...") as TEXT
         digits = clean.lstrip("+-")
@@ -207,15 +209,14 @@ def load_table_into_sqlite(conn: sqlite3.Connection, table_name: str, headers: l
     if norm_rows:
         placeholders = ", ".join("?" for _ in range(n_cols))
         quoted_cols = ", ".join(f'"{c}"' for c in cols)
-        typed_rows = [
+        typed_rows = (
             tuple(_coerce_value(r[i], col_types[i]) for i in range(n_cols))
             for r in norm_rows
-        ]
+        )
         conn.executemany(
             f'INSERT INTO "{final_name}" ({quoted_cols}) VALUES ({placeholders})',
             typed_rows,
         )
-    conn.commit()
     return final_name
 
 
@@ -260,6 +261,9 @@ def parse_csv_tsv(text: str, delimiter: str | None = None) -> tuple[list[str], l
     if not all_rows:
         raise ValueError("No data rows found in CSV/TSV input.")
     headers = [str(h).strip() or f"COL_{i + 1}" for i, h in enumerate(all_rows[0])]
+    for index, row in enumerate(all_rows[1:], 2):
+        if len(row) > len(headers):
+            raise ValueError(f"Record {index} has {len(row)} fields but the header has {len(headers)}. Check the delimiter and quote fields containing it.")
     data_rows = all_rows[1:]
     return headers, data_rows
 
@@ -328,6 +332,8 @@ def parse_xlsx_bytes(raw: bytes) -> list[tuple[str, list[str], list[list]]]:
     """Pure stdlib .xlsx reader returning (sheet_name, headers, rows) for each non-empty sheet."""
     tables = []
     with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        if sum(entry.file_size for entry in zf.infolist()) > 4 * MAX_IMPORT_BYTES:
+            raise ValueError("Workbook expands beyond 200 MB. Split it into smaller files.")
         names = set(zf.namelist())
 
         # Shared strings table
@@ -562,6 +568,7 @@ def import_file_into_sqlite(
 
     if ext in (".db", ".sqlite", ".sqlite3"):
         fd, tmp_path = tempfile.mkstemp(prefix="apex_upload_", suffix=ext)
+        conn = None
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(raw_bytes)
@@ -579,6 +586,8 @@ def import_file_into_sqlite(
                 raise ValueError("Uploaded SQLite database contains no tables.")
             return conn, tmp_path, tables
         except Exception:
+            if conn is not None:
+                conn.close()
             if os.path.exists(tmp_path):
                 try:
                     os.unlink(tmp_path)
@@ -598,6 +607,15 @@ def import_file_into_sqlite(
         conn.row_factory = sqlite3.Row
         before_tables = set()
 
+    try:
+        return _import_tables(conn, raw_bytes, ext, base_name, before_tables)
+    except Exception:
+        if not reuse:
+            conn.close()
+        raise
+
+
+def _import_tables(conn, raw_bytes, ext, base_name, before_tables):
     if ext == ".sql":
         import_sql_script(conn, decode_text_bytes(raw_bytes))
         after_tables = [
@@ -639,6 +657,8 @@ def import_file_into_sqlite(
             parsed_tables = [(base_name, headers, rows)]
 
     imported_names = []
-    for t_raw, headers, rows in parsed_tables:
-        imported_names.append(load_table_into_sqlite(conn, t_raw, headers, rows))
+    with conn:
+        conn.execute("BEGIN")
+        for t_raw, headers, rows in parsed_tables:
+            imported_names.append(load_table_into_sqlite(conn, t_raw, headers, rows))
     return conn, None, imported_names
