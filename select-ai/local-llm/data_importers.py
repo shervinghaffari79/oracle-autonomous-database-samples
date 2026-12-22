@@ -58,7 +58,7 @@ def sanitize_identifier(raw: str, fallback: str = "COL") -> str:
     s = str(raw or "").strip().strip("\ufeff")
     s = s.replace('"', "").replace("\n", " ").replace("\r", " ").replace("\t", " ")
     s = re.sub(r"\s+", "_", s)
-    s = re.sub(r"[^0-9A-Za-z_\u0600-\u06FF]", "_", s)
+    s = re.sub(r"[^\w]", "_", s)
     s = re.sub(r"_+", "_", s).strip("_")
     if not s:
         s = fallback
@@ -221,24 +221,18 @@ def load_table_into_sqlite(conn: sqlite3.Connection, table_name: str, headers: l
 
 
 def _dicts_to_table(records: list) -> tuple[list[str], list[list]]:
-    headers: list[str] = []
-    seen = set()
-    normalized = []
-    for rec in records:
-        if isinstance(rec, dict):
-            normalized.append(rec)
-            for k in rec.keys():
-                ks = str(k)
-                if ks not in seen:
-                    seen.add(ks)
-                    headers.append(ks)
+    # Keep tuple paths until header deduplication so "a_b" and {"a":{"b":...}}
+    # cannot silently overwrite each other. Lists remain JSON-valued cells.
+    def fields(obj, path=()):
+        if isinstance(obj, dict) and obj:
+            for key, value in obj.items():
+                yield from fields(value, path + (str(key),))
         else:
-            normalized.append({"value": rec})
-            if "value" not in seen:
-                seen.add("value")
-                headers.append("value")
-    rows = [[rec.get(h) for h in headers] for rec in normalized]
-    return headers, rows
+            yield path or ("value",), obj
+
+    normalized = [dict(fields(rec)) for rec in records]
+    paths = list(dict.fromkeys(key for row in normalized for key in row))
+    return ["_".join(path) for path in paths], [[row.get(key) for key in paths] for row in normalized]
 
 
 def parse_csv_tsv(text: str, delimiter: str | None = None) -> tuple[list[str], list[list]]:

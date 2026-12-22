@@ -569,6 +569,13 @@
     .pager-btns { width:100%; justify-content:space-between }
     .chart-topbar > div { min-width:0 }
   }
+  .definition { border-top:1px solid var(--border); padding:10px 0; overflow-wrap:anywhere; font-size:13px }
+  .definition summary { cursor:pointer; color:var(--accent); font-weight:600 }
+  .definition[open] summary { margin-bottom:12px }
+  .definition pre { white-space:pre-wrap; background:#f5f7fa; padding:10px }
+  .field textarea { width:100%; resize:vertical; border:1px solid var(--border-strong); padding:8px; border-radius:6px; font:inherit }
+  #docs-form .modal-actions { position:sticky; bottom:0; background:white; padding:8px 0 }
+  @media(max-width:800px) { .ir-toolbar .ir-controls { flex-wrap:wrap } }
 </style>
 </head>
 <body>
@@ -619,6 +626,8 @@
         </div>
 
         <div class="ir-controls">
+          <button class="btn" id="docs-btn" onclick="editDictionary()">Dictionary</button>
+          <button class="btn" id="history-btn" onclick="openHistory()">History</button>
           <select class="ir-select" id="saved-report-sel" aria-label="Saved Reports"></select>
 
           <!-- Actions Menu (⋮) -->
@@ -681,10 +690,30 @@
   </main>
 </div>
 
+<div class="modal-bg" id="docs-modal">
+  <form class="modal" id="docs-form">
+    <h3 id="docs-title"></h3>
+    <div id="docs-fields"></div>
+    <div class="modal-actions"><button type="button" class="btn" onclick="closeModal('docs-modal')">Cancel / لغو</button>
+      <button class="btn primary">Save / ذخیره</button></div>
+  </form>
+</div>
+<div class="modal-bg" id="history-modal">
+  <div class="modal">
+    <h3>History / تاریخچه</h3>
+    <div class="modal-actions"><button class="btn" onclick="closeModal('history-modal')">Close / بستن</button>
+      <button class="btn primary" onclick="closeModal('history-modal');resetReport()">New conversation / گفتگوی جدید</button></div>
+    <div id="threads"></div>
+  </div>
+</div>
+
 <!-- Edit Chart Modal (ویرایش نمودار) -->
 <div class="modal-bg" id="chart-modal">
   <form class="modal" id="chart-form">
     <h3 id="chart-modal-title">ویرایش نمودار</h3>
+    <div class="field"><label for="ec-mode">Data labels / برچسب داده‌ها</label>
+      <select id="ec-mode"><option value="auto">Auto / خودکار</option><option value="label">Category names / نام دسته‌ها</option><option value="value">Values / مقادیر</option></select>
+    </div>
     <p class="sub" id="chart-modal-sub">نوع نمودار، ستون دسته‌بندی، تجمیع و ستون جزئیات اضافی را تنظیم کنید.</p>
     <div class="field-grid">
       <div class="field">
@@ -943,7 +972,7 @@
         <option value="rag">Docs</option>
         <option value="chat">Chat</option>
       </select>
-      <button type="button" class="btn sm" onclick="state.chatMessages=[];renderChat();">Clear</button>
+      <button type="button" class="btn sm" onclick="clearAssistant()">Clear</button>
       <button type="button" class="ir-clear-btn" onclick="toggleChatDrawer(false)">&times;</button>
     </div>
   </div>
@@ -1153,6 +1182,8 @@ function setLang(lang) {
 }
 
 function updateStaticLabels() {
+  byId('docs-btn').textContent = local('Dictionary','فرهنگ داده');
+  byId('history-btn').textContent = local('History','تاریخچه');
   document.getElementById('brand-title').textContent = t('brand');
   document.getElementById('open-db-btn').textContent = t('connectDb');
   document.getElementById('open-chat-btn').textContent = t('aiChat');
@@ -1187,6 +1218,176 @@ function updateStaticLabels() {
 function getActiveTableMeta() {
   const tables = (state.meta && state.meta.database && state.meta.database.tables) || [];
   return tables.find(tb => tb.name === state.table) || tables[0] || null;
+}
+
+// Keep user-authored context in this browser, separate from the shared proxy.
+const byId = id => document.getElementById(id);
+function contextKey(table = getActiveTableMeta()) {
+  const d = state.meta.database;
+  return 'ir:v1:' + JSON.stringify([d.db_id, d.source_id || d.path || d.dsn, d.user, d.owner,
+    table?.name, table?.column_meta.map(c => [c.name,c.type])]);
+}
+function readLocal(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) || fallback; }
+  catch { return fallback; }
+}
+function writeLocal(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch {
+    alert(local('Could not save locally. Check browser storage or delete old conversations.',
+                'ذخیره ممکن نشد. فضای مرورگر را بررسی کنید یا گفتگوهای قدیمی را حذف کنید.'));
+    return false;
+  }
+}
+function dictionary() { return readLocal(contextKey()+':docs', {}); }
+
+function relatedDefinitions(prompt) {
+  const tables = state.meta.database.tables.filter(t => t.name !== state.table);
+  const mentioned = t => prompt.toLowerCase().includes(t.name.toLowerCase());
+  tables.sort((a,b) => Number(mentioned(b)) - Number(mentioned(a)));
+  const result = [];
+  for (const table of tables) {
+    const docs = readLocal(contextKey(table)+':docs',null);
+    if (!docs) continue;
+    const columns = Object.entries(docs.columns || {}).slice(0,10)
+      .map(([name,d]) => [name,d.description.slice(0,100)]);
+    result.push({name:table.name,description:docs.description.slice(0,250),columns});
+    if (result.length === 3) break;
+  }
+  return result;
+}
+
+function editDictionary() {
+  const table = getActiveTableMeta();
+  if (!table) return;
+  const docs = dictionary();
+  const tables = state.meta.database.tables;
+  const options = names => names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  byId('docs-title').textContent = local('Data dictionary · ','فرهنگ داده · ') + table.name;
+  byId('docs-fields').innerHTML = `
+    <p class="sub">${local('Saved in this browser. Definitions are shared with the model on AI requests.', 'تعریف‌ها در مرورگر ذخیره و همراه درخواست به مدل ارسال می‌شوند.')}</p>
+    <div class="field"><label for="purpose">${local('Table purpose','کاربرد جدول')}</label>
+      <textarea id="purpose" maxlength="800" rows="3">${esc(docs.description)}</textarea></div>
+    <p class="sub">${local('Open a column to define its meaning. Enter one code = label per line or choose a lookup table.','برای تعریف هر ستون آن را باز کنید. در هر خط کد = عنوان وارد کنید یا جدول مرجع را انتخاب کنید.')}</p>
+    ${table.column_meta.map((c,i) => {
+      const doc = docs.columns?.[c.name] || {};
+      const values = Object.entries(doc.values || {}).map(([k,v]) => k+' = '+v).join('\n');
+      return `<details class="definition"><summary>${esc(c.name)} · ${esc(c.type)} ${doc.description || values || doc.lookup ? '✓' : ''}</summary>
+        <div class="field"><label>${local('Meaning','معنی')}<input maxlength="350" placeholder="${esc(c.comment)}" value="${esc(doc.description)}"></label>
+        <label>${local('Value definitions','معنی مقادیر')}<textarea dir="auto" rows="3" placeholder="1 = Active">${esc(values)}</textarea></label>
+        <label>${local('Lookup table','جدول مرجع')}<select><option value="">—</option>${options(tables.map(t => t.name))}</select></label>
+        <div class="field-grid" hidden><label>${local('Code','کد')}<select></select></label>
+        <label>${local('Title','عنوان')}<select></select></label></div></div></details>`;
+    }).join('')}`;
+  const fields = [...document.querySelectorAll('.definition')];
+  fields.forEach((el,i) => {
+    const lookup = docs.columns?.[table.column_meta[i].name]?.lookup;
+    const [target,key,title] = el.querySelectorAll('select');
+    function fill() {
+      const columns = tables.find(t => t.name === target.value)?.columns || [];
+      el.querySelector('.field-grid').hidden = !columns.length;
+      key.innerHTML = title.innerHTML = options(columns);
+      if (columns.length > 1) title.selectedIndex = 1;
+    }
+    target.value = lookup?.table || '';
+    target.onchange = fill;
+    fill();
+    if (lookup) { key.value = lookup.key; title.value = lookup.title; }
+  });
+  byId('docs-form').onsubmit = event => {
+    event.preventDefault();
+    const columns = Object.create(null);
+    for (const [i,el] of fields.entries()) {
+      const description = el.querySelector('input').value.trim();
+      const [target,key,title] = el.querySelectorAll('select');
+      const values = Object.create(null);
+      for (const line of el.querySelector('textarea').value.split('\n').filter(s => s.trim())) {
+        const [raw,...parts] = line.split('=');
+        const code = raw.trim(), label = parts.join('=').trim();
+        if (!code || !label || code in values) {
+          el.open = true;
+          return alert(local('Expected a unique code = label','کد یکتا = عنوان')+' · '+line);
+        }
+        values[code] = label;
+      }
+      const lookup = target.value ? {table:target.value,key:key.value,title:title.value} : null;
+      if (lookup && (!key.value || !title.value || key.value === title.value))
+        return alert(local('Choose different code and title columns.','ستون کد و عنوان باید متفاوت باشند.'));
+      if (description || lookup || Object.keys(values).length)
+        columns[table.column_meta[i].name] = {description,values,lookup};
+    }
+    if (!writeLocal(contextKey()+':docs',{description:byId('purpose').value.trim(), columns})) return;
+    closeModal('docs-modal');
+    if (state.chartConfig) fetchReport();
+  };
+  openModal('docs-modal');
+}
+
+let conversation;
+function newConversation() {
+  conversation = {id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2), turns:[]};
+  state.chatMessages = [];
+  renderChat();
+}
+function snapshot() {
+  const keys = ['view','filters','sortBy','sortDir','visibleColumns','chartConfig','customSql',
+                'page','pageSize','pendingClarification','searchMode','searchText'];
+  return JSON.parse(JSON.stringify(Object.fromEntries(keys.map(k => [k,state[k]]))));
+}
+function saveConversation(turn) {
+  if (!conversation || !state.table) return;
+  if (turn) conversation.turns.push({...turn, report:snapshot()});
+  if (!conversation.turns.length && !state.chatMessages.some(m => m.role === 'assistant' && !m.loading)) return;
+  conversation.updated = Date.now();
+  conversation.report = snapshot();
+  conversation.mode = byId('chat-mode-sel').value;
+  conversation.chat = state.chatMessages.filter(m => !m.loading).map(({rows,attribution,...msg}) => msg);
+  writeLocal(contextKey()+':thread:'+conversation.id,conversation);
+}
+function openHistory() {
+  if (!state.table || state.busy || state.chatBusy) return;
+  const prefix = contextKey()+':thread:';
+  let keys;
+  try { keys = Object.keys(localStorage); }
+  catch { return alert(local('Browser storage is unavailable.', 'ذخیره‌سازی مرورگر در دسترس نیست.')); }
+  const threads = keys.filter(k => k.startsWith(prefix))
+    .map(k => readLocal(k,null)).filter(Boolean).sort((a,b) => b.updated-a.updated);
+  const list = byId('threads');
+  list.innerHTML = threads.length ? '' : esc(local('No conversations for this table yet.','گفتگویی برای این جدول وجود ندارد.'));
+  for (const thread of threads) {
+    const row = document.createElement('details');
+    row.className = 'definition';
+    row.open = thread.id === conversation.id;
+    row.innerHTML = `<summary>${esc(thread.turns[0]?.prompt || thread.chat[0]?.content)} · ${new Date(thread.updated).toLocaleString()}</summary>
+      <div class="modal-actions"><button class="btn primary">${local('Resume','ادامه')}</button>
+      <button class="btn">${local('Delete','حذف')}</button></div>
+      ${thread.turns.map(t => `<p><strong>${esc(t.prompt)}</strong><br>${esc(t.answer)}</p>
+        <pre dir="ltr">${esc([t.sql,t.chartSql,...t.report.filters.map(f => f.label)].filter(Boolean).join('\n'))}</pre>`).join('')}
+      ${thread.chat.map(m => `<p>${esc(m.content)}</p>`).join('')}`;
+    const [resume,remove] = row.querySelectorAll('button');
+    resume.onclick = () => {
+      closeModal('history-modal');
+      conversation = thread;
+      Object.assign(state, thread.report);
+      state.savedReportId = '__primary__';
+      state.chatMessages = thread.chat;
+      byId('chat-mode-sel').value = thread.mode;
+      byId('search-input').value = state.searchText;
+      const clar = state.pendingClarification;
+      state.aiBanner = clar ? {isClarify:true, clarification:clar, text:clar.question} : null;
+      updateStaticLabels();
+      fetchReport();
+      if (thread.chat.length) toggleChatDrawer(true);
+    };
+    remove.onclick = () => {
+      if (!confirm(local('Delete this conversation?','گفتگو حذف شود؟'))) return;
+      localStorage.removeItem(prefix+thread.id);
+      if (conversation.id === thread.id) { closeModal('history-modal'); resetReport(); }
+      else row.remove();
+    };
+    list.append(row);
+  }
+  openModal('history-modal');
 }
 
 /* ---------------- SAVED REPORTS (localStorage per DB + Table) ---------------- */
@@ -1267,6 +1468,7 @@ async function loadMeta(autoSetLang = false) {
   renderOracleSchemaChips(db.available_schemas || []);
 
   if (!tables.length) {
+    newConversation();
     ++requestId;
     state.view = 'report';
     state.filters = [];
@@ -1300,6 +1502,7 @@ async function loadMeta(autoSetLang = false) {
 }
 
 async function resetReport(clearSearch = true) {
+  newConversation();
   const tmeta = getActiveTableMeta();
   state.filters = [];
   state.sortBy = '';
@@ -1360,6 +1563,7 @@ async function fetchReport() {
       method: 'POST',
       body: JSON.stringify({
         table: state.table,
+        dictionary: dictionary(),
         lang: state.lang,
         filters: state.filters,
         row_search: rowSearch,
@@ -1382,6 +1586,7 @@ async function fetchReport() {
     }
     state.filters = res.filters || [];
     if (!state.visibleColumns.length && res.visible_columns) state.visibleColumns = res.visible_columns;
+    saveConversation();
   } catch (ex) {
     if (id !== requestId) return;
     state.failure = {detail:ex.message, startup:false};
@@ -1414,8 +1619,12 @@ async function runAISearch(promptText, opts = {}) {
       method: 'POST',
       body: JSON.stringify({
         table: state.table,
+        dictionary: dictionary(),
         lang: state.lang,
         prompt: q,
+        related: relatedDefinitions(q),
+        history: conversation.turns.slice(-4).map(({prompt,answer}) => ({prompt,answer})),
+        custom_sql: state.customSql,
         view: state.view,
         filters: state.filters,
         sort_by: state.sortBy,
@@ -1461,9 +1670,10 @@ async function runAISearch(promptText, opts = {}) {
         attribution: res.attribution || null,
       };
     }
+    saveConversation({prompt:q, answer:res.ai_answer, sql:res.sql, chartSql:res.chart_sql});
+    byId('search-input').select();
   } catch (ex) {
     if (id !== requestId) return;
-    state.pendingClarification = null;
     state.aiBanner = { text: local('AI request failed. Check the model service or use Row Search. ', 'درخواست هوش مصنوعی ناموفق بود. سرویس مدل را بررسی یا از جستجوی ردیف استفاده کنید. ') + ex.message, isError: true };
     if (!state.lastResult) state.failure = {detail:ex.message, startup:false};
   } finally {
@@ -1979,7 +2189,7 @@ function closeModal(id) {
   modal.classList.remove('open');
   modal.returnFocus?.focus({preventScroll:true});
 }
-function switchView(v) { state.view = v; renderAll(); }
+function switchView(v) { state.view = v; saveConversation(); renderAll(); }
 function closeChartTab() { state.chartConfig = null; state.view = 'report'; fetchReport(); }
 function toggleSql() { state.showSql = !state.showSql; renderBanner(); }
 function toggleTrace() { state.showTrace = !state.showTrace; renderBanner(); }
@@ -2047,6 +2257,7 @@ function openEditChartModal() {
   const optsHtml = cols.map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))} (${esc(c.name)})</option>`).join('');
   const numHtml = (numCols.length ? numCols : cols).map(c => `<option value="${esc(c.name)}">${esc(colLabel(c))} (${esc(c.name)})</option>`).join('');
 
+  byId('ec-mode').value = cfg.label_mode || 'auto';
   document.getElementById('ec-label').innerHTML = optsHtml;
   const actualName = name => cols.find(c => c.name.toLowerCase() === String(name).toLowerCase())?.name;
   document.getElementById('ec-label').value = actualName(cfg.label_column) || defaultCat.name;
@@ -2097,6 +2308,7 @@ document.getElementById('chart-form').addEventListener('submit', async e => {
     enabled: true,
     type: document.getElementById('ec-type').value,
     aggregation: document.getElementById('ec-agg').value,
+    label_mode: byId('ec-mode').value,
     label_column: document.getElementById('ec-label').value,
     secondary_label_column: (document.getElementById('ec-label2') && document.getElementById('ec-label2').value) || '',
     cartesian_product: document.getElementById('ec-cartesian') ? document.getElementById('ec-cartesian').checked : true,
@@ -2424,7 +2636,11 @@ function rgba(hex, a) {
   const n = parseInt(hex.replace('#', ''), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
-function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct) {
+function annotation(chart, label, value, fallback = value) {
+  if (chart.label_mode === 'label') return String(label).slice(0, 20);
+  return String(chart.label_mode === 'value' ? value : fallback);
+}
+function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct, chart) {
   ctx.textAlign = 'left';
   const lineH = extras && extras.some(Boolean) ? 32 : 22;
   const startY = Math.max(24, cy - (labels.length * lineH) / 2);
@@ -2437,7 +2653,7 @@ function drawLegend(ctx, labels, values, extras, total, lx, cy, h, pct) {
     const p = pct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
     ctx.fillStyle = '#0F172A';
     ctx.font = '600 12px "Segoe UI", Tahoma, sans-serif';
-    ctx.fillText(`${s} - ${values[i]}${p}`, lx + 16, ly);
+    ctx.fillText(chart.label_mode === 'label' ? s : `${s} - ${values[i]}${p}`, lx + 16, ly);
     if (extras && extras[i]) {
       const exStr = extras[i].length > 36 ? extras[i].slice(0, 35) + '…' : extras[i];
       ctx.fillStyle = '#64748B';
@@ -2518,7 +2734,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
           ctx.fillStyle = PALETTE[si % PALETTE.length];
           ctx.beginPath(); ctx.roundRect(padL, y, Math.max(w, val === 0 ? 1 : 0), Math.max(subH - 2, 4), [0, 4, 4, 0]); ctx.fill();
           ctx.fillStyle = '#0F172A'; ctx.font = '600 10.5px sans-serif'; ctx.textAlign = 'left';
-          ctx.fillText(String(val), padL + w + 6, y + subH / 2 + 3);
+          ctx.fillText(annotation(chart,s.name,val), padL + w + 6, y + subH / 2 + 3);
         });
       });
       return;
@@ -2544,7 +2760,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
         pts.forEach(p => {
           ctx.beginPath(); ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
           ctx.fillStyle = '#0F172A'; ctx.font = '600 10.5px sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText(String(p.val), p.x, p.y - 8);
+          ctx.fillText(annotation(chart,s.name,p.val), p.x, p.y - 8);
         });
       });
       pLabels.forEach((pl, pi) => {
@@ -2568,7 +2784,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
         ctx.fillStyle = PALETTE[si % PALETTE.length];
         ctx.beginPath(); ctx.roundRect(x, y, Math.max(barW, 4), Math.max(h, val === 0 ? 1 : 0), [4, 4, 0, 0]); ctx.fill();
         ctx.fillStyle = '#0F172A'; ctx.font = '700 11px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
-        ctx.fillText(String(val), x + barW / 2, y - 6);
+        ctx.fillText(annotation(chart,s.name,val), x + barW / 2, y - 6);
       });
       ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
       ctx.fillText(String(pl).slice(0, 18), padL + pi * gSlot + gSlot / 2, padT + pH + 18);
@@ -2597,19 +2813,19 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.stroke();
 
       // In-slice label (matching Screenshot 1: "فعال - 12", "غیرفعال - 8")
-      if (s > 0.32 && rIn === 0) {
+      if (s > 0.32 && (rIn === 0 || chart.label_mode === 'label')) {
         const mid = a + s / 2;
-        const tx = cx + Math.cos(mid) * (rOut * 0.58);
-        const ty = cy + Math.sin(mid) * (rOut * 0.58);
+        const tx = cx + Math.cos(mid) * (rOut * (rIn ? 0.76 : 0.58));
+        const ty = cy + Math.sin(mid) * (rOut * (rIn ? 0.76 : 0.58));
         ctx.fillStyle = '#FFFFFF';
         ctx.font = '700 12.5px "Segoe UI", Tahoma, sans-serif';
         ctx.textAlign = 'center';
         const shortLbl = labels[i].length > 14 ? labels[i].slice(0, 13) + '…' : labels[i];
-        ctx.fillText(`${shortLbl} - ${v}`, tx, ty + 4);
+        ctx.fillText(annotation(chart, shortLbl, v, `${shortLbl} - ${v}`), tx, ty + 4);
       }
       a += s;
     });
-    if (rIn > 0) {
+    if (rIn > 0 && chart.label_mode !== 'label') {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#64748B';
       ctx.font = '600 12px "Segoe UI", Tahoma, sans-serif';
@@ -2618,7 +2834,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.font = '700 16px "Segoe UI", Tahoma, sans-serif';
       ctx.fillText(total.toLocaleString(undefined, { maximumFractionDigits: 2 }), cx, cy + 15);
     }
-    if (hasLegend) drawLegend(ctx, labels, values, extras, total, cx + rOut + 28, cy, height, true);
+    if (hasLegend) drawLegend(ctx, labels, values, extras, total, cx + rOut + 28, cy, height, true, chart);
 
   } else if (type === 'polarArea') {
     const maxV = Math.max(...values.map(v => Math.max(v, 0)), 1);
@@ -2632,7 +2848,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.fillStyle = rgba(PALETTE[i % PALETTE.length], 0.78); ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
     });
-    drawLegend(ctx, labels, values, extras, 1, cx + maxR + 28, cy, height, false);
+    drawLegend(ctx, labels, values, extras, 1, cx + maxR + 28, cy, height, false, chart);
 
   } else if (type === 'radar') {
     const n = labels.length, maxV = Math.max(...values.map(v => Math.max(v, 0)), 1) * 1.1;
@@ -2653,7 +2869,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR); ctx.stroke();
       ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif';
       ctx.textAlign = Math.abs(Math.cos(a)) < 0.2 ? 'center' : (Math.cos(a) > 0 ? 'left' : 'right');
-      ctx.fillText(`${labels[i].slice(0, 14)} (${values[i]})`, cx + Math.cos(a) * (maxR + 18), cy + Math.sin(a) * (maxR + 16) + 4);
+      ctx.fillText(annotation(chart, labels[i], values[i], `${labels[i].slice(0, 14)} (${values[i]})`), cx + Math.cos(a) * (maxR + 18), cy + Math.sin(a) * (maxR + 16) + 4);
     }
     ctx.beginPath();
     values.forEach((v, i) => {
@@ -2678,7 +2894,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(padL, y, w, barH, [0, 5, 5, 0]); ctx.fill();
       ctx.fillStyle = '#334155'; ctx.font = '600 11.5px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'right';
       ctx.fillText(lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl, padL - 10, y + barH / 2 + 4);
-      ctx.fillStyle = '#0F172A'; ctx.textAlign = 'left'; ctx.fillText(String(values[i]), padL + w + 8, y + barH / 2 + 4);
+      ctx.fillStyle = '#0F172A'; ctx.textAlign = 'left'; ctx.fillText(annotation(chart,lbl,values[i]), padL + w + 8, y + barH / 2 + 4);
     });
 
   } else if (type === 'line') {
@@ -2704,7 +2920,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       ctx.beginPath(); ctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2); ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = '#0F172A'; ctx.font = '600 11px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(String(p.v), p.x, p.y - 10);
+      ctx.fillText(annotation(chart,p.lbl,p.v), p.x, p.y - 10);
       ctx.fillStyle = '#334155'; ctx.font = '11px "Segoe UI", Tahoma, sans-serif';
       ctx.fillText(p.lbl.slice(0, 14), p.x, padT + pH + 18);
     });
@@ -2748,7 +2964,7 @@ function drawChartOnCanvas(canvas, chart, width, height, scale, includeTitle = f
       const x = padL + i * slot + (slot - barW) / 2, h = (Math.max(values[i], 0) / maxV) * pH, y = padT + pH - h;
       ctx.fillStyle = PALETTE[i % PALETTE.length]; ctx.beginPath(); ctx.roundRect(x, y, barW, h, [5, 5, 0, 0]); ctx.fill();
       ctx.fillStyle = '#0F172A'; ctx.font = '700 12px "Segoe UI", Tahoma, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(String(values[i]), x + barW / 2, y - 7);
+      ctx.fillText(annotation(chart,lbl,values[i]), x + barW / 2, y - 7);
       ctx.fillStyle = '#334155'; ctx.font = '11.5px "Segoe UI", Tahoma, sans-serif';
       ctx.fillText(lbl.length > 15 ? lbl.slice(0, 14) + '…' : lbl, x + barW / 2, padT + pH + 18);
     });
@@ -2792,7 +3008,7 @@ function buildChartSvg(chart, width, height) {
       if (ly > height - 10) return;
       const p = pct ? ` (${((Math.max(values[i], 0) / (total || 1)) * 100).toFixed(1)}%)` : '';
       els.push(`<rect x="${lx}" y="${ly - 10}" width="11" height="11" fill="${PALETTE[i % PALETTE.length]}"/>`);
-      els.push(`<text x="${lx + 16}" y="${ly}" font-family="Segoe UI, Tahoma, sans-serif" font-size="12" font-weight="600" fill="#0F172A">${svgEsc(String(lbl).slice(0, 20))} - ${values[i]}${svgEsc(p)}</text>`);
+      els.push(`<text x="${lx + 16}" y="${ly}" font-family="Segoe UI, Tahoma, sans-serif" font-size="12" font-weight="600" fill="#0F172A">${svgEsc(String(lbl).slice(0, 20))}${chart.label_mode === 'label' ? '' : ' - '+values[i]+svgEsc(p)}</text>`);
       if (extras[i]) els.push(`<text x="${lx + 16}" y="${ly + 14}" font-family="Segoe UI, Tahoma, sans-serif" font-size="11" fill="#64748B">${svgEsc(String(extras[i]).slice(0, 36))}</text>`);
     });
   };
@@ -2826,7 +3042,7 @@ function buildChartSvg(chart, width, height) {
         series.forEach((s, si) => {
           const val = Number((s.values || [])[pi] || 0), y = gy + (gSlot - subH * series.length) / 2 + si * subH, w = (Math.max(val, 0) / maxV) * pW;
           els.push(`<rect x="${padL}" y="${y}" width="${Math.max(w, 1)}" height="${Math.max(subH - 2, 4)}" rx="3" fill="${PALETTE[si % PALETTE.length]}"/>`);
-          els.push(`<text x="${padL + w + 6}" y="${y + subH / 2 + 3}" font-size="10.5" fill="#0F172A">${val}</text>`);
+          els.push(`<text x="${padL + w + 6}" y="${y + subH / 2 + 3}" font-size="10.5" fill="#0F172A">${svgEsc(annotation(chart,s.name,val))}</text>`);
         });
       });
     } else if (type === 'line') {
@@ -2839,7 +3055,7 @@ function buildChartSvg(chart, width, height) {
         els.push(`<polyline fill="none" stroke="${col}" stroke-width="2.4" points="${pts.map(p => `${p[0]},${p[1]}`).join(' ')}"/>`);
         pts.forEach(p => {
           els.push(`<circle cx="${p[0]}" cy="${p[1]}" r="4.2" fill="${col}"/>`);
-          els.push(`<text x="${p[0]}" y="${p[1] - 8}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0F172A">${p[2]}</text>`);
+          els.push(`<text x="${p[0]}" y="${p[1] - 8}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0F172A">${svgEsc(annotation(chart,s.name,p[2]))}</text>`);
         });
       });
       pLabels.forEach((pl, pi) => {
@@ -2854,7 +3070,7 @@ function buildChartSvg(chart, width, height) {
         series.forEach((s, si) => {
           const val = Number((s.values || [])[pi] || 0), h = (Math.max(val, 0) / maxV) * pH, x = gx + si * (barW + 4), y = padT + pH - h;
           els.push(`<rect x="${x}" y="${y}" width="${Math.max(barW, 4)}" height="${Math.max(h, 1)}" rx="3" fill="${PALETTE[si % PALETTE.length]}"/>`);
-          els.push(`<text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#0F172A">${val}</text>`);
+          els.push(`<text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#0F172A">${svgEsc(annotation(chart,s.name,val))}</text>`);
         });
         els.push(`<text x="${padL + pi * gSlot + gSlot / 2}" y="${padT + pH + 18}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(pl)}</text>`);
       });
@@ -2878,13 +3094,13 @@ function buildChartSvg(chart, width, height) {
         d = `M ${cx} ${cy} L ${x0} ${y0} A ${rOut} ${rOut} 0 ${large} 1 ${x1} ${y1} Z`;
       }
       els.push(`<path d="${d}" fill="${PALETTE[i % PALETTE.length]}" stroke="#FFFFFF" stroke-width="2"/>`);
-      if (s > 0.32 && rIn === 0) {
+      if (s > 0.32 && (rIn === 0 || chart.label_mode === 'label')) {
         const mid = a + s / 2;
-        els.push(`<text x="${cx + Math.cos(mid) * rOut * 0.58}" y="${cy + Math.sin(mid) * rOut * 0.58 + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">${svgEsc(String(labels[i]).slice(0, 14))} - ${v}</text>`);
+        els.push(`<text x="${cx + Math.cos(mid) * rOut * (rIn ? 0.76 : 0.58)}" y="${cy + Math.sin(mid) * rOut * (rIn ? 0.76 : 0.58) + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">${svgEsc(annotation(chart,labels[i],v,`${String(labels[i]).slice(0,14)} - ${v}`))}</text>`);
       }
       a += s;
     });
-    if (rIn > 0) {
+    if (rIn > 0 && chart.label_mode !== 'label') {
       els.push(`<text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="12" font-weight="600" fill="#64748B">${svgEsc(t('totalLbl'))}</text>`);
       els.push(`<text x="${cx}" y="${cy + 15}" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">${svgEsc(total.toLocaleString(undefined, { maximumFractionDigits: 2 }))}</text>`);
     }
@@ -2912,7 +3128,7 @@ function buildChartSvg(chart, width, height) {
       const a = -Math.PI / 2 + (i * Math.PI * 2) / n;
       els.push(`<line x1="${cx}" y1="${cy}" x2="${cx + Math.cos(a) * maxR}" y2="${cy + Math.sin(a) * maxR}" stroke="#E2E8F0"/>`);
       const anc = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : (Math.cos(a) > 0 ? 'start' : 'end');
-      els.push(`<text x="${cx + Math.cos(a) * (maxR + 18)}" y="${cy + Math.sin(a) * (maxR + 16) + 4}" text-anchor="${anc}" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(String(lbl).slice(0, 14))} (${values[i]})</text>`);
+      els.push(`<text x="${cx + Math.cos(a) * (maxR + 18)}" y="${cy + Math.sin(a) * (maxR + 16) + 4}" text-anchor="${anc}" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(annotation(chart,lbl,values[i],`${String(lbl).slice(0,14)} (${values[i]})`))}</text>`);
     });
     const dpts = values.map((v, i) => { const a = -Math.PI / 2 + (i * Math.PI * 2) / n, r = (Math.max(v, 0) / maxV) * maxR; return `${cx + Math.cos(a) * r},${cy + Math.sin(a) * r}`; }).join(' ');
     els.push(`<polygon points="${dpts}" fill="#1D6FA5" fill-opacity="0.24" stroke="#1D6FA5" stroke-width="2.4"/>`);
@@ -2928,7 +3144,7 @@ function buildChartSvg(chart, width, height) {
       const y = padT + i * slot + (slot - barH) / 2, w = (Math.max(values[i], 0) / maxV) * pW;
       els.push(`<rect x="${padL}" y="${y}" width="${Math.max(w, 1)}" height="${barH}" rx="4" fill="${PALETTE[i % PALETTE.length]}"/>`);
       els.push(`<text x="${padL - 10}" y="${y + barH / 2 + 4}" text-anchor="end" font-size="11.5" font-weight="600" fill="#334155">${svgEsc(String(lbl).slice(0, 20))}</text>`);
-      els.push(`<text x="${padL + w + 8}" y="${y + barH / 2 + 4}" font-size="11.5" font-weight="600" fill="#0F172A">${values[i]}</text>`);
+      els.push(`<text x="${padL + w + 8}" y="${y + barH / 2 + 4}" font-size="11.5" font-weight="600" fill="#0F172A">${svgEsc(annotation(chart,lbl,values[i]))}</text>`);
     });
   } else if (type === 'line') {
     const padL = 56, padR = 26, padT = 26, padB = 46, pW = width - padL - padR, pH = height - padT - padB;
@@ -2942,7 +3158,7 @@ function buildChartSvg(chart, width, height) {
     els.push(`<polyline fill="none" stroke="#1D6FA5" stroke-width="2.6" points="${pts.map(p => `${p[0]},${p[1]}`).join(' ')}"/>`);
     pts.forEach((p, i) => {
       els.push(`<circle cx="${p[0]}" cy="${p[1]}" r="4.8" fill="${PALETTE[i % PALETTE.length]}" stroke="#FFFFFF" stroke-width="2"/>`);
-      els.push(`<text x="${p[0]}" y="${p[1] - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="#0F172A">${p[2]}</text>`);
+      els.push(`<text x="${p[0]}" y="${p[1] - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="#0F172A">${svgEsc(annotation(chart,p[3],p[2]))}</text>`);
       els.push(`<text x="${p[0]}" y="${padT + pH + 18}" text-anchor="middle" font-size="11" fill="#334155">${svgEsc(String(p[3]).slice(0, 16))}</text>`);
     });
   } else if (type === 'scatter' || type === 'bubble') {
@@ -2973,7 +3189,7 @@ function buildChartSvg(chart, width, height) {
     labels.forEach((lbl, i) => {
       const x = padL + i * slot + (slot - barW) / 2, h = (Math.max(values[i], 0) / maxV) * pH, y = padT + pH - h;
       els.push(`<rect x="${x}" y="${y}" width="${barW}" height="${Math.max(h, 1)}" rx="4" fill="${PALETTE[i % PALETTE.length]}"/>`);
-      els.push(`<text x="${x + barW / 2}" y="${y - 7}" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">${values[i]}</text>`);
+      els.push(`<text x="${x + barW / 2}" y="${y - 7}" text-anchor="middle" font-size="12" font-weight="700" fill="#0F172A">${svgEsc(annotation(chart,lbl,values[i]))}</text>`);
       els.push(`<text x="${x + barW / 2}" y="${padT + pH + 18}" text-anchor="middle" font-size="11.5" fill="#334155">${svgEsc(String(lbl).slice(0, 18))}</text>`);
     });
   }
@@ -3061,6 +3277,16 @@ function toggleChatDrawer(open) {
   document.getElementById('chat-drawer').style.display = open ? 'flex' : 'none';
   if (open) renderChat();
 }
+function clearAssistant() {
+  if (state.chatBusy || !conversation) return;
+  state.chatMessages = [];
+  if (conversation.turns.length) saveConversation();
+  else {
+    localStorage.removeItem(contextKey()+':thread:'+conversation.id);
+    newConversation();
+  }
+  renderChat();
+}
 function renderChat() {
   const body = document.getElementById('chat-body');
   if (!state.chatMessages.length) {
@@ -3112,13 +3338,14 @@ function pickChatClarification(msgIdx, optIdx) {
 async function submitChatPrompt(promptTxt, opts = {}) {
   const txt = (promptTxt || '').trim();
   const mode = document.getElementById('chat-mode-sel').value;
-  if (!txt || state.chatBusy) return;
-  const prevAi = [...state.chatMessages].reverse().find(m => m.role === 'assistant' && !m.loading);
+  if (!txt || state.chatBusy || !conversation) return;
+  const current = conversation;
+  const prevAi = [...state.chatMessages].reverse().find(m => m.role === 'assistant' && m.mode === mode && !m.loading);
   const clarCtx = opts.clarificationContext || (prevAi && prevAi.clarification) || null;
   const history = state.chatMessages
-    .filter(m => !m.loading && m.content)
+    .filter(m => m.mode === mode && !m.loading && m.content)
     .slice(-6)
-    .map(m => ({ role: m.role, content: m.content }));
+    .map(m => ({ role: m.role, content: m.content.slice(0,1500), sql:m.sql }));
   state.chatMessages.push({ role: 'user', mode, content: txt });
   state.chatMessages.push({ role: 'assistant', mode, loading: true });
   state.chatBusy = true;
@@ -3129,12 +3356,15 @@ async function submitChatPrompt(promptTxt, opts = {}) {
       body: JSON.stringify({
         mode,
         prompt: txt,
+        table: state.table, dictionary: dictionary(), related: relatedDefinitions(txt),
+        previous_chart: prevAi?.chart ? {type:prevAi.chart.type, title:prevAi.chart.title, label_mode:prevAi.chart.label_mode} : null,
         lang: state.lang,
         history,
         clarification_context: clarCtx,
         force_execute: !!opts.forceExecute,
       })
     });
+    if (current !== conversation) return;
     state.chatMessages[state.chatMessages.length - 1] = {
       role: 'assistant',
       mode: res.mode,
@@ -3147,12 +3377,14 @@ async function submitChatPrompt(promptTxt, opts = {}) {
       latency_s: res.latency_s,
     };
   } catch (ex) {
+    if (current !== conversation) return;
     state.chatMessages[state.chatMessages.length - 1] = {
       role: 'assistant', mode, content: 'Error: ' + ex.message,
       attribution: { status: 'error', verified: false }, latency_s: 0
     };
   } finally {
     state.chatBusy = false;
+    if (current === conversation) saveConversation();
     renderChat();
   }
 }
@@ -3188,6 +3420,7 @@ document.getElementById('saved-report-sel').addEventListener('change', e => {
   if (id === '__primary__') { resetReport(); return; }
   const found = loadSavedReports().find(r => r.id === id);
   if (!found) return;
+  newConversation();
   state.savedReportId = id;
   state.searchMode = found.searchMode || 'ai';
   state.searchText = found.searchText || '';

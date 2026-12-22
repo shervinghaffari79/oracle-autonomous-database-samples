@@ -13,6 +13,39 @@ Run **Qwen4-35B-A3B** (~57B total parameters: 35B MoE / 3B active + 20.5B Engram
 
 ---
 
+## Define meanings and refine a report
+
+1. Select a table and open **Dictionary**. Describe the table's purpose and grain, such as "One row per invoice, amounts in USD." Expand a column to document its units, definitions or exclusions.
+2. For a categorical field, enter one mapping per line, such as `0 = Pending` and `1 = Approved`. Alternatively, choose a lookup table and its code and title columns. Use a unique key. Explicit entries override lookup titles. Click **Save**. These edits leave the source database unchanged.
+3. In **Search with AI**, try "Show a pie chart of total amount by status", then "Only invoices over 500", then "Show category names instead of values". Filters, sorting, visible columns and chart settings carry forward. The last command changes the captions while preserving the numeric measure and grouping. **Edit chart → Data labels** offers the same choice. Numeric scales and the data table remain available.
+4. Open **History** to inspect previous prompts, answers and SQL. Choose **Resume** to rerun the latest report on the currently connected source, or **New conversation** to start fresh. **Delete** removes a thread while retaining the dictionary. The assistant drawer also retains its conversation, SQL and charts.
+
+When a title is unavailable the chart keeps the stored category. For a label-only request the app can also match an unambiguous pair such as `category_id` and `category_name`. Use a dictionary lookup when several names are possible. For joins, the model must carry filters into the revised SQL. Inspect the SQL and filter chips before relying on a result.
+
+### Storage and model context
+
+History and definitions use this browser's local storage for the current site, data source, table and column signature. Oracle connections include the user and owner. Uploaded datasets use a fingerprint of the file names, contents and append sequence. After restarting the proxy, reconnect to the same source or upload the same files in the same order. Changed uploads get a separate history. Browser storage limits apply. Clearing site data erases these records. They do not sync between browsers.
+
+Saved conversations include report configurations, SQL, prompts, answers, filters and assistant chart data. Report rows are fetched again on resume. Use a private browser profile for sensitive work. The proxy still shares one active database across clients. Browser storage does not provide server-side user isolation.
+
+The report planner receives the current configuration, up to four recent prompt/answer pairs, and a bounded selection of business metadata. Mentioned fields and values take priority. Up to four lookup tables are sampled (100 rows each, up to 12 examples per field in the prompt). Use explicit entries for important values outside that sample. Displayed codes are resolved separately in batches. SQL and Agent requests also receive dictionary context and recent SQL. Definitions and data sent to the model are visible to the configured inference service. Simple label edits and structured clarification choices skip model inference and table profiling.
+
+## Other relational databases and nested inputs
+
+For databases with a SQLAlchemy dialect, use the optional snapshot utility on a machine with read access. Install SQLAlchemy and the corresponding driver, for example `python -m pip install sqlalchemy "psycopg[binary]"` for PostgreSQL. Set `REPORT_SOURCE_URL` privately to the SQLAlchemy connection URL. Run from this directory.
+
+```sh
+python snapshot_database.py reports.db --schema public --table invoices --table states
+```
+
+Open the resulting SQLite file in the UI. Omit `--table` to reflect all tables in the selected schema. Omit `--schema` for the default schema. The utility stops if a table exceeds 100,000 rows (adjust with `--max-rows`) or the destination exists. It copies data and column names into SQLite storage types. Decimal precision, complex types, constraints and database-specific behavior may differ. Use a new output path to refresh a snapshot. Live connections remain available for Oracle and SQLite. Use the local SQLite path option for snapshots above the 50 MB upload limit.
+
+JSON and JSONL records flatten nested object fields into columns. For example, `{"customer":{"city":"Oslo"}}` yields `customer_city`. Arrays inside records remain JSON cells. Colliding column names receive numeric suffixes. Multi-table JSON objects and worksheet imports can supply lookup tables alongside the main data.
+
+### Offline verification
+
+Run `python -m unittest test_report_regressions test_report_context test_report_browser`. For all optional checks install `sqlalchemy openpyxl pyarrow playwright` and Google Chrome. The browser test launches a temporary loopback server with simulated model responses. It does not need a GPU.
+
 ## Launch on Windows Server (`cmd.exe`, Port 5000, No API Key Needed)
 
 ### 1. Prerequisites

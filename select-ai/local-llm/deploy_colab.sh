@@ -86,6 +86,8 @@ printf 'import os; os.makedirs("/content/local-llm/support-site", exist_ok=True)
 
 echo "[deploy] Uploading server, Interactive Report UI, and sample data..."
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
+  "${SCRIPT_DIR}/report_context.py" "/content/local-llm/report_context.py"
+"${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/openai_auth_proxy.py" "/content/local-llm/openai_auth_proxy.py"
 "${COLAB_BIN}" --auth "${AUTH_MODE}" upload -s "${SESSION}" \
   "${SCRIPT_DIR}/data_importers.py" "/content/local-llm/data_importers.py"
