@@ -88,5 +88,38 @@ class BrowserTest(unittest.TestCase):
             page.once("dialog", lambda dialog: dialog.accept())
             page.click("#threads .btn:not(.primary)")
             self.assertEqual(page.locator("#threads summary").count(), 0)
+            page.keyboard.press("Escape")
+            # A failure leaves the previous page intact. Retry should ask for
+            # clarification and the chosen option should need no further LLM call.
+            clar = {"action":"clarify","chart_config":None,"clarification":{
+                "question":"کدام وضعیت؟","options":[{"label":"آماده","plan":{
+                    "filters":[{"column":"status","value":1}]}}]}}
+            model.side_effect = [Exception("simulated error"), ({"content":json.dumps(clar)},0)]
+            page.set_viewport_size({"width":390,"height":844})
+            page.evaluate("setLang('fa')")
+            page.fill("#search-input","وضعیت")
+            page.click("#search-run-btn")
+            page.wait_for_selector("#retry-report")
+            self.assertEqual(page.evaluate("state.lastResult.rows.length"), 3)
+            page.click("#retry-report")
+            page.click(".clarify-opt-btn:first-child")
+            page.wait_for_function("!state.busy && state.lastResult.total_rows === 2")
+            self.assertEqual(model.call_count,4)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            page.click("#open-chat-btn")
+            page.click("#mode-panel button:last-child")
+            page.click(".assistant-start button:first-of-type")
+            self.assertTrue(page.input_value("#chat-input"))
+            model.side_effect = [Exception("test failure"), ({"content":"پاسخ"},0)]
+            page.click("#chat-send-btn")
+            page.click(".chat-msg.failed button:first-child")
+            page.wait_for_selector(".chat-msg .answer")
+            self.assertEqual(page.locator(".chat-msg .answer").inner_text(), "پاسخ")
+            self.assertEqual(page.evaluate("state.chatMessages.length"), 2)
+            page.click("#mode-panel button:first-child")
+            self.assertEqual(page.locator(".chat-msg").count(),0)
+            self.assertTrue(page.evaluate("byId('chat-drawer').scrollWidth <= innerWidth"))
+            page.keyboard.press("Escape")
+            self.assertFalse(page.is_visible("#chat-drawer"))
             self.assertEqual(errors, [])
             browser.close()

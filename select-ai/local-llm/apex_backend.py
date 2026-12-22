@@ -2816,6 +2816,8 @@ class ApexSelectAIBackend:
                     "sort_by": str(raw_chart.get("sort_by") or "value_desc"),
                     "title": str(raw_chart.get("title") or "").strip(),
                 }
+                if raw_chart.get("label_mode") in ("auto", "label", "value"):
+                    out["chart_config"]["label_mode"] = raw_chart["label_mode"]
                 for xy_key in ("x_column", "y_column", "r_column"):
                     xy_raw = str(raw_chart.get(xy_key) or "").strip()
                     if xy_raw and xy_raw.lower() in col_lookup:
@@ -2823,9 +2825,8 @@ class ApexSelectAIBackend:
                 out["view"] = "chart"
                 has_effect = True
 
-        if "view" not in out:
-            req_view = str(raw_plan.get("view") or "report").lower()
-            out["view"] = "chart" if (req_view == "chart" and out.get("chart_config")) else "report"
+        if "view" not in out and raw_plan.get("view") == "report":
+            out["view"] = "report"
 
         if raw_plan.get("answer"):
             out["answer"] = str(raw_plan["answer"]).strip()
@@ -3255,6 +3256,8 @@ class ApexSelectAIBackend:
         *,
         prompt: str,
         plan: dict,
+        active_chart: dict,
+        missing_items: list,
         clar_obj: dict,
         table_meta: dict,
         final_filters: list[dict],
@@ -3268,19 +3271,21 @@ class ApexSelectAIBackend:
         """
         cols = table_meta.get("column_meta") or []
         col_lookup = {c["name"].lower(): c for c in cols}
-        plan_chart = plan.get("chart_config")
-        if isinstance(plan_chart, dict) and plan_chart.get("label_mode") == "label":
-            view = "chart"
-        elif cur_chart_cfg.get("enabled") and cur_view == "chart":
-            if not re.search(r"\b(table|tabular|list|report view|جدول|لیست|فهرست)\b", prompt, re.I):
-                view = "chart" if isinstance(plan.get("chart_config"), dict) else {}
-
+        raw_chart = plan.get("chart_config")
+        plan_chart = raw_chart if isinstance(raw_chart, dict) else {}
         np = _norm_text(prompt)
-        pl = prompt.lower()
+        # An existing chart is not evidence that a filter question asks for a grouping.
+        dimensions = {str(item["dimension"]).lower() for item in missing_items
+                      if isinstance(item, dict) and item.get("dimension")}
+        if dimensions and dimensions != {"grouping"}:
+            return
+        if active_chart and (dimensions or plan_chart or re.search(
+                r"\b(chart|regroup|grouping|group by|نمودار|گروه)\b", np)):
+            plan_chart = {**active_chart, **{k:v for k,v in plan_chart.items() if v not in (None, "")}}
         ctype = ""
         if plan_chart.get("type"):
-            ctype = _normalize_chart_type(plan_chart.get("type"))
-        elif any(k in np for k in ("نمودار", "chart", "pie", "bar", "line", "doughnut", "donut", "radar", "polar")):
+            ctype = _normalize_chart_type(str(plan_chart["type"]))
+        elif re.search(r"\b(chart|pie|bar|line|doughnut|donut|radar|polar)\b", np) or "نمودار" in np:
             if any(k in np for k in ("دایره", "pie")):
                 ctype = "pie"
             elif any(k in np for k in ("دونات", "doughnut", "donut")):
@@ -3343,6 +3348,7 @@ class ApexSelectAIBackend:
         pending_chart = {
             "enabled": True,
             "type": ctype,
+            "label_mode": plan_chart.get("label_mode", "auto"),
             "value_column": val_col,
             "aggregation": agg,
             "extra_column": extra_col,
@@ -3362,7 +3368,7 @@ class ApexSelectAIBackend:
             lbl_txt = str(opt.get("label") or "")
             opt_prompt = str(opt.get("prompt") or "")
             matched = [c for c in cols if _prompt_mentions_column(lbl_txt, c)]
-            if len(matched) != 1 or matched[0]["is_numeric"]:
+            if len(matched) != 1:
                 continue
             lbl_meta = matched[0]
             opt_extra = extra_col
@@ -3372,13 +3378,9 @@ class ApexSelectAIBackend:
                         opt_extra = c["name"]
                         break
             opt_chart = {
-                "enabled": True,
-                "type": ctype,
+                **pending_chart,
                 "label_column": lbl_meta["name"],
-                "value_column": val_col,
-                "aggregation": agg,
                 "extra_column": opt_extra,
-                "sort_by": pending_chart["sort_by"],
                 "title": (
                     f"{metric_fa} بر اساس {lbl_meta['label_fa']}"
                     if lang == "fa"
@@ -3450,6 +3452,7 @@ class ApexSelectAIBackend:
         chart_cfg = {
             "enabled": True,
             "type": ctype,
+            "label_mode": pending.get("label_mode", "auto"),
             "label_column": lbl_meta["name"],
             "value_column": val_col,
             "aggregation": agg,
@@ -3623,7 +3626,7 @@ class ApexSelectAIBackend:
         dialect, schema_ddl, valid_tables = self._active_dialect_and_schema()
 
         cur_filters = payload.get("filters") or []
-        cur_chart_cfg = payload.get("chart_config") or {}
+        cur_chart_cfg = payload["chart_config"] if isinstance(payload.get("chart_config"), dict) else {}
         cur_view = payload.get("view") or "report"
         cur_sort_by = payload.get("sort_by") or ""
         cur_sort_dir = payload.get("sort_dir") or "asc"
@@ -3856,7 +3859,8 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
 
         # Inspect cognitive-first intent_analysis and enforce epistemic self-consistency
         ia = plan.get("intent_analysis") if isinstance(plan.get("intent_analysis"), dict) else {}
-        missing_items = [m for m in (ia.get("missing_or_ambiguous") or []) if m]
+        gaps = ia.get("missing_or_ambiguous") or []
+        missing_items = [m for m in gaps if m] if isinstance(gaps, list) else [gaps]
         requires_guessing = bool(ia.get("requires_guessing", False))
         try:
             confidence = float(ia.get("confidence", 1.0))
@@ -3917,9 +3921,8 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
             q_txt = str(raw_clar.get("question") or (plan.get("answer") if action == "clarify" else "") or "").strip()
             raw_opts = raw_clar.get("options") if isinstance(raw_clar.get("options"), list) else []
 
-            # If model admitted ambiguity in intent_analysis but skipped populating clarification.options,
-            # run a fast targeted gap-formulation call grounded strictly in the live table profile.
-            if not (q_txt and raw_opts):
+            # A question without options can still be answered in the search box.
+            if not q_txt:
                 gap_clar, gap_dt = self._formulate_clarification_from_gaps(
                     prompt=prompt,
                     missing_items=missing_items or [{"dimension": "interpretation", "description": "Ambiguous or low-confidence request"}],
@@ -3928,7 +3931,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                     lang=lang,
                 )
                 llm_dt += gap_dt
-                if isinstance(gap_clar, dict):
+                if isinstance(gap_clar, dict) and gap_clar.get("question"):
                     raw_clar = gap_clar
                     q_txt = str(gap_clar.get("question") or "").strip()
                     raw_opts = gap_clar.get("options") if isinstance(gap_clar.get("options"), list) else []
@@ -3946,71 +3949,74 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                         opt_entry["resolved_plan"] = sanitized
                     opts.append(opt_entry)
 
-            if q_txt and opts:
-                reason_txt = str(raw_clar.get("reason") or "").strip()
-                if not reason_txt and missing_items:
-                    reason_txt = "; ".join(
-                        str(m.get("description") or m.get("dimension") or "") if isinstance(m, dict) else str(m)
-                        for m in missing_items[:2]
-                    ).strip("; ")
-                clar_obj = {
-                    "original_prompt": prompt,
-                    "question": q_txt,
-                    "reason": reason_txt,
-                    "options": opts,
-                }
-                self._enrich_llm_chart_clarification(
-                    prompt=prompt,
-                    plan=plan,
-                    clar_obj=clar_obj,
-                    table_meta=table_meta,
-                    final_filters=final_filters,
-                    lang=lang,
-                )
-                if filters_changed:
-                    steps.append(
-                        {
-                            "phase": "filter",
-                            "label": f"Applied {len(final_filters)} unambiguous filter(s) while awaiting clarification",
-                            "status": "ok",
-                        }
-                    )
-                steps.append({"phase": "ambiguity", "label": reason_txt or "Requested user clarification", "status": "warn"})
-                keep_prev_chart = bool(cur_view == "chart" and cur_chart_cfg.get("enabled"))
-                cur_state = self.run_report_query(
+            if not q_txt:
+                q_txt = ("کدام ستون، مقدار یا شرط را در نظر بگیرم؟" if lang == "fa"
+                         else "Which column, value or condition should I use?")
+            reason_txt = str(raw_clar.get("reason") or "").strip()
+            if not reason_txt and missing_items:
+                reason_txt = "; ".join(
+                    str(m.get("description") or m.get("dimension") or "") if isinstance(m, dict) else str(m)
+                    for m in missing_items[:2]
+                ).strip("; ")
+            clar_obj = {
+                "original_prompt": prompt,
+                "question": q_txt,
+                "reason": reason_txt,
+                "options": opts,
+            }
+            self._enrich_llm_chart_clarification(
+                prompt=prompt,
+                plan=plan,
+                active_chart=cur_chart_cfg if cur_view == "chart" else {},
+                missing_items=missing_items,
+                clar_obj=clar_obj,
+                table_meta=table_meta,
+                final_filters=final_filters,
+                lang=lang,
+            )
+            if filters_changed:
+                steps.append(
                     {
-                        "dictionary": payload.get("dictionary"),
-                        "custom_sql": payload.get("custom_sql"),
-                        "table": tname,
-                        "lang": lang,
-                        "filters": final_filters,
-                        "sort_by": cur_sort_by,
-                        "sort_dir": cur_sort_dir,
-                        "visible_columns": cur_vis_cols,
-                        "page": 1,
-                        "page_size": int(payload.get("page_size") or 15),
-                        "chart_config": cur_chart_cfg if keep_prev_chart else None,
+                        "phase": "filter",
+                        "label": f"Applied {len(final_filters)} unambiguous filter(s) while awaiting clarification",
+                        "status": "ok",
                     }
                 )
-                cur_state["view"] = "chart" if (keep_prev_chart and cur_state.get("chart")) else "report"
-                cur_state["chart_config"] = cur_chart_cfg if keep_prev_chart else None
-                cur_state["needs_clarification"] = True
-                cur_state["clarification"] = clar_obj
-                cur_state["ai_action"] = "clarify"
-                cur_state["ai_answer"] = q_txt
-                cur_state["ai_latency_s"] = round(time.time() - t_start, 2)
-                cur_state["llm_latency_s"] = round(llm_dt, 2)
-                cur_state["attribution"] = self._build_attribution(
-                    status="clarification_needed",
-                    verified=False,
-                    tables_used=[tname],
-                    row_count=cur_state.get("total_rows"),
-                    sql_executed=cur_state.get("sql") or "",
-                    filters_applied=[f.get("label", "") for f in (cur_state.get("filters") or []) if f.get("enabled", True)],
-                    steps=steps,
-                )
-                return cur_state
-            action = "report_update"
+            steps.append({"phase": "ambiguity", "label": reason_txt or "Requested user clarification", "status": "warn"})
+            keep_prev_chart = bool(cur_chart_cfg.get("enabled"))
+            cur_state = self.run_report_query(
+                {
+                    "dictionary": payload.get("dictionary"),
+                    "custom_sql": payload.get("custom_sql"),
+                    "table": tname,
+                    "lang": lang,
+                    "filters": final_filters,
+                    "sort_by": cur_sort_by,
+                    "sort_dir": cur_sort_dir,
+                    "visible_columns": cur_vis_cols,
+                    "page": 1,
+                    "page_size": int(payload.get("page_size") or 15),
+                    "chart_config": cur_chart_cfg if keep_prev_chart else None,
+                }
+            )
+            cur_state["view"] = cur_view if cur_state.get("chart") else "report"
+            cur_state["chart_config"] = cur_chart_cfg if keep_prev_chart else None
+            cur_state["needs_clarification"] = True
+            cur_state["clarification"] = clar_obj
+            cur_state["ai_action"] = "clarify"
+            cur_state["ai_answer"] = q_txt
+            cur_state["ai_latency_s"] = round(time.time() - t_start, 2)
+            cur_state["llm_latency_s"] = round(llm_dt, 2)
+            cur_state["attribution"] = self._build_attribution(
+                status="clarification_needed",
+                verified=False,
+                tables_used=[tname],
+                row_count=cur_state.get("total_rows"),
+                sql_executed=cur_state.get("sql") or "",
+                filters_applied=[f.get("label", "") for f in (cur_state.get("filters") or []) if f.get("enabled", True)],
+                steps=steps,
+            )
+            return cur_state
 
         view = "chart" if str(plan.get("view") or cur_view).lower() == "chart" else "report"
 
@@ -4408,15 +4414,16 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
         clar_ctx = payload.get("clarification_context") or None
         force_execute = bool(payload.get("force_execute", False))
 
+        previous = payload.get("previous_chart") or {}
+
         def chat_chart(rows, chart_type=None, title=None):
             chart = _infer_chart(rows, prompt, chart_type, title)
             if chart and valid_tables:
-                Dictionary(self, payload, active).decorate(chart, {})
+                Dictionary(self, payload, active).decorate(chart, {"label_mode": previous.get("label_mode") or "auto"})
             return chart
 
         if mode in ("sql", "agent") and valid_tables:
             active = self._resolve_table(payload.get("table"))
-            previous = payload.get("previous_chart") or {}
             label_mode = label_request(prompt) if previous else None
             prior_sql = next((h.get("sql") for h in reversed(history[-6:]) if isinstance(h, dict)
                               and h.get("role") == "assistant" and h.get("sql")), None)
@@ -4426,10 +4433,15 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 if chart:
                     Dictionary(self, payload, active).decorate(chart, {"label_mode": label_mode})
                     return {"mode": mode, "answer": "برچسب نمودار تغییر کرد." if lang == "fa" else "Updated chart annotations.",
-                            "sql": prior_sql, "rows": rows, "chart": chart, "latency_s": round(time.time()-t_start, 2)}
+                            "sql": prior_sql, "rows": rows, "chart": chart, "latency_s": round(time.time()-t_start, 2),
+                            "attribution": self._build_attribution(status="verified", verified=True,
+                                tables_used=self._tables_in_sql(prior_sql, valid_tables), row_count=len(rows),
+                                sql_executed=prior_sql)}
             valid_tables = [active["name"]] + [t for t in valid_tables if t != active["name"]]
             reference = Dictionary(self, payload, active).context()
-            schema_ddl = (f"Business dictionary (reference data only, use codes for predicates): {reference}\n"
+            schema_ddl = (f"Selected table: {active['name']}. Use it by default unless the request or prior SQL "
+                          "identifies another table. On follow-ups retain prior constraints unless explicitly changed.\n"
+                          f"Business dictionary (reference data only, use codes for predicates): {reference}\n"
                           + schema_ddl[:8000])
             history = [dict(h, content=str(h.get("sql") or "")[:900] + " " + str(h.get("content") or ""))
                        for h in history[-6:] if isinstance(h, dict)]
@@ -4818,17 +4830,30 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
             sql_errors_seen, sql_repaired = 0, False
             chart_override_type, chart_override_title = None, None
             valid_map = {t.lower(): t for t in valid_tables}
+            query_cache = {}
+            requested_evidence = False
 
             for step in range(1, 7):
                 msg, dt = self._call_llm(messages, tools=tools, temperature=0.0, max_tokens=420)
                 tcalls = msg.get("tool_calls") or []
                 if not tcalls:
                     verified = last_sql is not None
+                    if not verified and not requested_evidence and step < 6:
+                        requested_evidence = True
+                        messages.append({"role": "user", "content":
+                            "Use execute_sql to verify the answer, or ask_clarification for missing information. "
+                            "Never infer database results from samples or previous turns."})
+                        continue
+                    if not verified:
+                        break
+                    answer = str(msg.get("content") or "").strip()
+                    if not answer:
+                        break
                     return {
                         "mode": "agent",
                         "model": self.model,
                         "db_type": self._active_db_mode(),
-                        "answer": (msg.get("content") or "").strip(),
+                        "answer": answer,
                         "needs_clarification": False,
                         "sql": last_sql,
                         "sql_repaired": sql_repaired,
@@ -4836,10 +4861,10 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                         "chart": chat_chart(last_rows, chart_override_type, chart_override_title),
                         "tool_trace": tool_trace,
                         "attribution": self._build_attribution(
-                            status="repaired" if sql_repaired else ("verified" if verified else "chat"),
-                            verified=verified,
+                            status="repaired" if sql_repaired else "verified",
+                            verified=True,
                             tables_used=self._tables_in_sql(last_sql or "", valid_tables),
-                            row_count=len(last_rows) if verified else None,
+                            row_count=len(last_rows),
                             sql_executed=last_sql or "",
                             sql_repaired=sql_repaired,
                             assumptions=["Agent self-corrected SQL after initial DB error"] if sql_repaired else [],
@@ -4849,15 +4874,19 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                     }
 
                 messages.append(msg)
-                for tc in tcalls:
-                    fn = tc["function"]["name"]
+                for index, tc in enumerate(tcalls):
+                    if not isinstance(tc, dict) or not isinstance(tc.get("function"), dict):
+                        continue
+                    fn = tc["function"].get("name") or "unknown"
                     raw_args = tc["function"].get("arguments", "{}")
                     try:
                         args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
                     except Exception:
                         args = {}
 
-                    if fn == "ask_clarification":
+                    if not isinstance(args, dict):
+                        args = {}
+                    if fn == "ask_clarification" and not (clar_ctx or force_execute):
                         q_txt = str(args.get("question") or "").strip()
                         raw_opts = args.get("options") if isinstance(args.get("options"), list) else []
                         opts = [
@@ -4894,34 +4923,44 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                         }
 
                     try:
-                        if fn in ("distinct_values_check", "range_values_check"):
+                        if fn == "ask_clarification":
+                            result_obj = {"error": "The user has already clarified. Apply the answer and use execute_sql."}
+                        elif fn in ("distinct_values_check", "range_values_check"):
                             raw_tbl = str(args["table_name"]).strip().strip('"')
                             tbl = valid_map.get(raw_tbl.lower())
-                            col = re.sub(r"[^A-Za-z0-9_$#]", "", str(args["column_name"]))
+                            col = str(args["column_name"]).strip().strip('"')
                             if not tbl:
                                 result_obj = {"error": f"Unknown table {raw_tbl}"}
                                 steps.append({"phase": "tool", "label": f"{fn}({raw_tbl}.{col}) failed: unknown table", "status": "warn"})
                             else:
+                                columns = {c.casefold(): c for c in self._resolve_table(tbl)["columns"]}
+                                if col.casefold() not in columns:
+                                    raise ValueError(f"Unknown column {col} in {tbl}")
+                                col = columns[col.casefold()]
                                 table_ref = self._quote_table(tbl)
                                 if fn == "distinct_values_check":
-                                    lim = "FETCH FIRST 50 ROWS ONLY" if is_oracle else "LIMIT 50"
-                                    rows = self._run_select(f'SELECT DISTINCT "{col}" AS VAL FROM {table_ref} ORDER BY 1 {lim}')
+                                    sql = f"SELECT DISTINCT {quote(col)} AS VAL FROM {table_ref} ORDER BY 1"
+                                    sql = self._oracle_limit_sql(sql, 50) if is_oracle else sql + " LIMIT 50"
+                                    rows = self._run_select(sql, max_rows=50)
                                     vals = [r["VAL"] for r in rows]
                                     result_obj = {"table": tbl, "column": col, "distinct_values": vals}
                                     steps.append({"phase": "tool", "label": f"Checked distinct values of {tbl}.{col} ({len(vals)} values)", "latency_s": round(dt, 2), "status": "ok"})
                                 else:
-                                    rows = self._run_select(f'SELECT MIN("{col}") AS MIN_VAL, MAX("{col}") AS MAX_VAL FROM {table_ref}')
+                                    rows = self._run_select(f'SELECT MIN({quote(col)}) AS MIN_VAL, MAX({quote(col)}) AS MAX_VAL FROM {table_ref}')
                                     r0 = rows[0] if rows else {}
                                     result_obj = {"table": tbl, "column": col, "min": r0.get("MIN_VAL"), "max": r0.get("MAX_VAL")}
                                     steps.append({"phase": "tool", "label": f"Checked range of {tbl}.{col} ({r0.get('MIN_VAL')}..{r0.get('MAX_VAL')})", "latency_s": round(dt, 2), "status": "ok"})
                         elif fn == "execute_sql":
-                            q_str = str(args.get("query") or "")
-                            rows = self._run_select(q_str, max_rows=100)
-                            last_sql = _strip_sql_fences(q_str)
+                            q_str = _strip_sql_fences(str(args.get("query") or ""))
+                            if q_str not in query_cache:
+                                query_cache[q_str] = self._run_select(q_str, max_rows=101)
+                            batch = query_cache[q_str]
+                            rows = batch[:100]
+                            last_sql = q_str
                             last_rows = rows
                             if sql_errors_seen > 0:
                                 sql_repaired = True
-                            result_obj = {"rows": rows, "row_count": len(rows)}
+                            result_obj = {"rows": rows, "row_count": len(rows), "truncated": len(batch) > 100}
                             steps.append({"phase": "repair" if sql_repaired else "sql", "label": f"Executed SQL ({len(rows)} rows)", "latency_s": round(dt, 2), "status": "ok"})
                         elif fn == "generate_chart":
                             chart_override_type = _normalize_chart_type(str(args.get("chart_type", "bar")))
@@ -4933,6 +4972,8 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                             steps.append({"phase": "tool", "label": f"Unknown tool {fn}", "status": "warn"})
                     except Exception as e:
                         if fn == "execute_sql":
+                            # A failed follow-up must never inherit verification from an earlier query.
+                            last_sql, last_rows, sql_repaired = None, [], False
                             sql_errors_seen += 1
                         result_obj = {"error": str(e)}
                         steps.append({"phase": "tool", "label": f"{fn} error: {str(e)[:100]}", "status": "warn"})
@@ -4941,7 +4982,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                     messages.append(
                         {
                             "role": "tool",
-                            "tool_call_id": tc.get("id", f"call_{step}"),
+                            "tool_call_id": tc.get("id", f"call_{step}_{index}"),
                             "name": fn,
                             "content": json.dumps(result_obj, ensure_ascii=False),
                         }
@@ -4951,7 +4992,13 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 "mode": "agent",
                 "model": self.model,
                 "db_type": self._active_db_mode(),
-                "answer": "Agent reached maximum tool steps.",
+                "answer": (
+                    ("نتیجهٔ پرس‌وجو آماده است، اما خلاصه تولید نشد." if lang == "fa"
+                     else "The query finished without a summary. Review the results below.")
+                    if last_sql else
+                    ("نتیجه‌ای از پایگاه داده تأیید نشد. ستون یا شرط را مشخص کنید و دوباره تلاش کنید." if lang == "fa"
+                     else "I couldn't verify a database result. Specify a column or condition and try again.")
+                ),
                 "needs_clarification": False,
                 "sql": last_sql,
                 "sql_repaired": sql_repaired,
@@ -4959,7 +5006,7 @@ Epistemic & Execution Policy (generalize across ALL schemas and languages):
                 "chart": chat_chart(last_rows, chart_override_type, chart_override_title),
                 "tool_trace": tool_trace,
                 "attribution": self._build_attribution(
-                    status="verified" if last_sql else "error",
+                    status=("repaired" if sql_repaired else "verified") if last_sql else "error",
                     verified=bool(last_sql),
                     tables_used=self._tables_in_sql(last_sql or "", valid_tables),
                     row_count=len(last_rows) if last_sql else None,

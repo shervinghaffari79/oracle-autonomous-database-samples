@@ -32,6 +32,92 @@ class ContextTest(unittest.TestCase):
             conn.close()
         self.db._cleanup_sqlite_temp()
 
+    def test_clarification_without_chart(self):
+        plan = dict(action="clarify", chart_config=None, clarification={
+            "question": "کدام منطقه؟", "options": [{"label":"غرب", "plan":{
+                "filters":[dict(column="region", op="eq", value="a")]}}]})
+        with patch.object(self.db, "_call_llm", return_value=({"content":json.dumps(plan)},0)) as model:
+            first = self.db.handle_report_ai_search(dict(self.request, prompt="منطقه را محدود کن"))
+            clar = first["clarification"]
+            self.assertNotIn("pending_chart", clar)
+            result = self.db.handle_report_ai_search(dict(self.request, prompt="غرب",
+                clarification_context=clar, resolved_plan=clar["options"][0]["resolved_plan"]))
+            self.assertEqual(result["total_rows"], 2)
+            self.assertEqual(model.call_count, 1)
+
+    def test_clarify_and_continue_chart(self):
+        plan = dict(action="clarify", clarification={"question":"Group by which field?",
+                    "options":[{"label":"region"},{"label":"state"}]})
+        config = dict(enabled=True,type="pie",value_column="cost",aggregation="sum",label_mode="label",label_column="state")
+        with patch.object(self.db,"_call_llm",return_value=({"content":json.dumps(plan)},0)) as model:
+            first = self.db.handle_report_ai_search(dict(self.request,prompt="regroup the chart",
+                chart_config=config,view="chart", filters=[dict(column="cost",op="gt",value=5)]))
+            clar = first["clarification"]
+            self.assertEqual(first["view"], "chart")
+            for opt in [None,clar["options"][0]["resolved_plan"]]:
+                result = self.db.handle_report_ai_search(dict(self.request,prompt="region",
+                    clarification_context=clar,resolved_plan=opt,filters=first["filters"]))
+                self.assertEqual(result["chart"]["type"], "pie")
+                self.assertEqual(result["chart"]["values"], [7,6])
+                self.assertEqual(result["chart"]["label_mode"], "label")
+            self.assertEqual(model.call_count, 1)
+
+    def test_filter_question_preserves_chart_without_grouping(self):
+        plan = dict(action="clarify", chart_config={"type":"bar"},
+                    intent_analysis={"missing_or_ambiguous":[{"dimension":"threshold"}]},
+                    clarification={"question":"What is the minimum?"})
+        with patch.object(self.db, "_call_llm", return_value=({"content":json.dumps(plan)},0)) as model:
+            result = self.db.handle_report_ai_search(dict(self.request, prompt="Higher amounts",
+                view="chart", chart_config=dict(enabled=True, type="bar", label_column="region")))
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(result["view"], "chart")
+        self.assertTrue(result["needs_clarification"])
+        self.assertNotIn("pending_chart", result["clarification"])
+
+    def agent_reply(self, *messages, **kwargs):
+        with patch.object(self.db, "_call_llm", side_effect=[(m,0) for m in messages]):
+            return self.db.handle_chat(dict(self.request, prompt="How many invoices?", mode="agent", **kwargs))
+
+    @staticmethod
+    def call(name, **args):
+        return {"tool_calls":[{"function":{"name":name,"arguments":json.dumps(args)}}]}
+
+    def test_no_verified_answer_without_sql(self):
+        invented = {"content":"There are 99 invoices"}
+        result = self.agent_reply(invented, invented)
+        self.assertNotIn("99", result["answer"])
+        self.assertFalse(result["attribution"]["verified"])
+        self.assertEqual(result["attribution"]["status"],"error")
+
+    def test_failed_sql_discards_previous_rows(self):
+        valid = self.call("execute_sql", query="SELECT count(*) AS n FROM invoices")
+        failed = self.call("execute_sql", query="SELECT missing FROM invoices")
+        result = self.agent_reply(valid, failed, {"content":"Done"}, {"content":"Done"})
+        self.assertIsNone(result["sql"])
+        self.assertEqual(result["rows"], [])
+        self.assertFalse(result["attribution"]["verified"])
+        result = self.agent_reply(failed, valid, {"content":"Three invoices"})
+        self.assertTrue(result["sql_repaired"])
+        self.assertEqual(result["rows"], [{"n":3}])
+
+    def test_repeated_agent_query_runs_once(self):
+        sql = "SELECT count(*) AS n FROM invoices"
+        query = self.call("execute_sql", query=sql)
+        with patch.object(self.db, "_run_select", wraps=self.db._run_select) as execute:
+            result = self.agent_reply({"content":"3"},query,query,{"content":"3"})
+        self.assertEqual(sum(c.args[0] == sql for c in execute.call_args_list),1)
+        self.assertTrue(result["attribution"]["verified"])
+
+    def test_agent_uses_catalog_names_and_does_not_repeat_clarification(self):
+        self.db.import_data_bytes(filename="sales.csv",raw_bytes="منطقه,amount\nتهران,3".encode())
+        self.request = {"table":"sales"}
+        result = self.agent_reply(self.call("ask_clarification",question="Which region?"),
+            self.call("distinct_values_check",table_name="sales",column_name="منطقه"),
+            self.call("execute_sql",query='SELECT "منطقه" FROM sales'), {"content":"تهران"},
+            clarification_context={"original_prompt":"Sales by region", "question":"Which region?"})
+        self.assertEqual(result["tool_trace"][1]["result"]["distinct_values"],["تهران"])
+        self.assertTrue(result["attribution"]["verified"])
+
     def test_follow_up(self):
         plan = {"view": "report", "filters": [{"column": "state", "value": "Approved"}]}
         with patch.object(self.db, "_call_llm", return_value=({"content": json.dumps(plan)}, 0)) as model:

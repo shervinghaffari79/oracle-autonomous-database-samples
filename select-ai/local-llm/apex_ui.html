@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>AI Interactive Report &amp; Local SQL System</title>
+<title>Interactive reports</title>
+<link rel="icon" href="data:," />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -13,11 +14,11 @@
     --header-bg-top: #212832;
     --header-border: rgba(255,255,255,0.09);
     --header-text: #F8FAFC;
-    --accent: #1D6FA5;
-    --accent-hover: #155A8A;
-    --accent-2: #2563EB;
-    --accent-soft: #EFF6FF;
-    --bg: #F3F5F8;
+    --accent: #08776d;
+    --accent-hover: #075c55;
+    --accent-2: #06766e;
+    --accent-soft: #e3f6f1;
+    --bg: #eef3f5;
     --card: #FFFFFF;
     --surface: #F8FAFC;
     --border: #E2E8F0;
@@ -576,6 +577,98 @@
   .field textarea { width:100%; resize:vertical; border:1px solid var(--border-strong); padding:8px; border-radius:6px; font:inherit }
   #docs-form .modal-actions { position:sticky; bottom:0; background:white; padding:8px 0 }
   @media(max-width:800px) { .ir-toolbar .ir-controls { flex-wrap:wrap } }
+  /* Reporting workspace */
+  .header { padding:12px 22px; box-shadow:none; background:#112c38 }
+  .brand-wrap { margin-inline-end:12px }
+  .brand-mark { width:32px; height:32px; flex-basis:32px; background:#0f847c; box-shadow:none }
+  .brand-title { font-size:17px; font-weight:650 }
+  .hdr-btn,.hdr-select { min-height:36px; border-radius:9px; font-size:13px }
+  .hdr-btn.accent { background:transparent; border-color:#ffffff40; box-shadow:none }
+  #open-chat-btn { background:#a1f1dd; color:#093e3b; border-color:transparent; gap:7px }
+  #open-chat-btn:hover { background:#cbfff0 }
+  .hdr-pill { border:none; background:transparent; font-weight:500; font-size:12px }
+  .hdr-pill.live .dot { display:none }
+  .ir-toolbar { padding:18px 20px 10px; background:white; border-bottom:none }
+  .ir-search-wrap { min-width:0; max-width:100%; border:0; box-shadow:none }
+  .ir-search-wrap:focus-within { box-shadow:none }
+  .ir-search-row { border:1px solid #b8ccce; padding:7px; border-radius:12px; background:#fafdfd; gap:8px }
+  .ir-search-row:focus-within, .drawer-foot:focus-within {
+    border-color:var(--accent); box-shadow:0 0 0 3px #00816e17
+  }
+  .ir-search-input { font-size:15px; font-weight:400 }
+  .ir-search-input:focus-visible { outline:none !important }
+  .ir-run-btn { height:36px; padding-inline:21px; font-size:13px; border-radius:8px }
+  .ir-pills { border:0; padding:10px 0 2px; background:white; gap:6px }
+  .ir-pill { padding:5px 11px; border-radius:8px; background:white; color:#516373; font-weight:500; font-size:12px }
+  .ir-pill.ai-pill.active,.ir-pill.active { box-shadow:none; color:#05645c; background:#dcf6ef; border-color:#a8e3d4; font-weight:650 }
+  .ir-subbar { padding:4px 20px 14px }
+  .ir-controls { padding:0; margin-inline-start:auto }
+  .ir-controls .btn,.ir-controls .ir-select,.ir-controls .icon-btn { height:34px; border-color:var(--border); box-shadow:none; font-weight:500 }
+  .chips-bar:empty { display:none }
+  .chips-bar:not(:empty) { flex-basis:100% }
+  @media(min-width:761px) { .grid-wrap { max-height:clamp(250px,calc(100dvh - 340px),70dvh) } }
+  .records thead th { color:#364e60; background:#f2f6f8; font-weight:600 }
+  .records th[aria-sort=none] button span { opacity:.4 }
+  .records tbody td { font-size:13px; font-variant-numeric:tabular-nums }
+  .records .peek { background:transparent; color:#648093 }
+  .records .peek:hover { color:var(--accent); background:var(--accent-soft) }
+  .records tbody tr:hover td { background:#f1fbf8 }
+  .ai-banner { margin:12px 18px; border-radius:12px; border-inline-start-width:4px }
+  .ai-banner-main strong { font-size:14px }
+  .ai-banner.clarify { color:var(--text); background:#f3fbfa; border-color:#aeddd5 }
+  .ai-banner.clarify .clarify-opt-btn,.chat-msg .clarify-opt-btn {
+    background:white; color:var(--accent); border-color:#aeddd5; padding:8px 14px; border-radius:9px
+  }
+  .clarify-options .clarify-opt-btn:hover { background:#def6f1 }
+  .error-detail { margin-top:6px; color:var(--soft); font-size:12px; overflow-wrap:anywhere }
+  .error-detail summary { cursor:pointer }
+  .drawer { width:min(490px,100vw); height:100dvh; box-shadow:0 0 50px #0b263629 }
+  .drawer-bg { background:#112c3866; backdrop-filter:blur(2px) }
+  .drawer-hdr { background:white; padding:18px 20px 10px; border:none; flex-wrap:nowrap }
+  #drawer-title { font-size:18px }
+  .drawer-hdr .ir-clear-btn { font-size:24px; width:32px; height:32px }
+  .assistant-source { display:flex; align-items:center; gap:8px; padding:0 20px 14px; font-size:12px; color:var(--muted) }
+  .assistant-source bdi { color:var(--accent); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .assistant-source span { white-space:nowrap }
+  .mode-panel { margin:0 20px; padding:4px; background:#edf2f4; border-radius:11px; display:flex }
+  .mode-panel button { flex:1; border:none; color:#526475; font-size:13px; font-weight:600; border-radius:8px; height:34px; cursor:pointer; background:none }
+  .mode-panel button[aria-pressed=true] { color:#04675e; background:white; box-shadow:0 1px 4px #112c381a }
+  #mode-description { margin:0; padding:10px 20px 14px; border-bottom:1px solid var(--border); color:var(--soft); font-size:12.5px }
+  .drawer-body { padding:18px 20px; background:#f7fafb; gap:16px; min-height:0; overscroll-behavior:contain }
+  .assistant-start { margin-block:auto; padding:16px 0; display:grid; gap:10px }
+  .assistant-start h3 { margin:4px 0 10px; font-size:22px; font-weight:650; letter-spacing:-.015em }
+  .assistant-start button { cursor:pointer; background:white; text-align:start; color:var(--text); border:1px solid #dce7e9; border-radius:12px; padding:14px; display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:14px; line-height:1.6 }
+  .assistant-start button:hover { border-color:var(--accent); color:var(--accent) }
+  .assistant-start button::after { content:'↗'; font-size:19px; color:var(--accent) }
+  [dir=rtl] .assistant-start button::after { content:'↖' }
+  .spark { display:inline-flex; width:42px; height:42px; align-items:center; justify-content:center; background:#dcf6ef; color:#03665e; border-radius:14px }
+  .drawer-foot { background:white; margin:12px 16px 18px; border:1px solid #bfd2d4; border-radius:13px; padding:8px; align-items:center }
+  #chat-input { resize:none; line-height:1.55; padding:6px; max-height:120px; min-height:36px }
+  .chat-msg { white-space:normal; padding:13px 15px; font-size:14px; line-height:1.7; border-radius:15px; max-width:100% }
+  .chat-msg.ai { background:white; border-end-start-radius:4px }
+  .chat-msg.user { max-width:88%; border-end-end-radius:4px; white-space:pre-wrap }
+  .chat-msg.ai .answer { white-space:pre-wrap }
+  .chat-msg.failed { background:var(--rose-bg); border-color:var(--rose-bd) }
+  .chat-meta { color:var(--muted); font-size:12px; margin-top:8px; display:flex; gap:8px; align-items:center }
+  @media(max-width:760px) {
+    .header { padding:10px 12px }
+    .header-start,.header-end { width:100% }
+    .header-start .hdr-select { min-width:0; flex:1; max-width:none }
+    .header-end .hdr-btn { flex:1 }
+    .header-end .hdr-pill { display:none }
+    .brand-title { font-size:15px }
+    .brand-wrap { margin:0 }
+    .ir-toolbar { padding:12px 10px 6px }
+    .ir-search-row { gap:2px; padding:4px }
+    .ir-search-input { font-size:16px }
+    .ir-run-btn { padding-inline:12px }
+    .ir-subbar { padding:4px 10px 10px }
+    .ir-controls { width:100% }
+    .ir-controls .btn { padding-inline:8px }
+    .ir-controls #saved-report-sel { min-width:90px; flex:1; width:0 }
+    .ai-banner { margin:10px }
+    .drawer-body { padding:14px }
+  }
 </style>
 </head>
 <body>
@@ -625,6 +718,15 @@
           <div class="ir-pills" id="search-pills"></div>
         </div>
 
+
+      </div>
+
+      <!-- Report / Chart Tabs + Row Count + Active Filter Chips -->
+      <div class="ir-subbar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="view-tabs" id="view-tabs"></div>
+          <span class="row-count-pill" id="row-count-pill" style="display:none;"></span>
+        </div>
         <div class="ir-controls">
           <button class="btn" id="docs-btn" onclick="editDictionary()">Dictionary</button>
           <button class="btn" id="history-btn" onclick="openHistory()">History</button>
@@ -651,14 +753,6 @@
             </button>
             <div class="dropdown-menu" id="ai-suggest-menu" style="min-width: 310px;"></div>
           </div>
-        </div>
-      </div>
-
-      <!-- Report / Chart Tabs + Row Count + Active Filter Chips -->
-      <div class="ir-subbar">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <div class="view-tabs" id="view-tabs"></div>
-          <span class="row-count-pill" id="row-count-pill" style="display:none;"></span>
         </div>
         <div class="chips-bar" id="chips-bar"></div>
       </div>
@@ -962,23 +1056,26 @@
 
 <!-- Slide-over AI Chat / Agent / Docs Drawer -->
 <div class="drawer-bg" id="chat-drawer-bg" onclick="toggleChatDrawer(false)"></div>
-<aside class="drawer" id="chat-drawer" style="display:none;">
+<aside class="drawer" id="chat-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" style="display:none;">
   <div class="drawer-hdr">
-    <strong id="drawer-title">دستیار هوشمند SQL / Agent / Docs</strong>
+    <strong id="drawer-title">دستیار تحلیل داده</strong>
     <div style="display:flex;gap:6px;align-items:center;">
-      <select class="ir-select" id="chat-mode-sel" style="height:30px;min-width:96px;font-size:12px;">
+      <select hidden id="chat-mode-sel" style="height:30px;min-width:96px;font-size:12px;">
         <option value="agent" selected>Agent</option>
         <option value="sql">SQL</option>
         <option value="rag">Docs</option>
         <option value="chat">Chat</option>
       </select>
-      <button type="button" class="btn sm" onclick="clearAssistant()">Clear</button>
-      <button type="button" class="ir-clear-btn" onclick="toggleChatDrawer(false)">&times;</button>
+      <button type="button" class="btn sm" id="clear-chat" onclick="clearAssistant()">Clear</button>
+      <button type="button" class="ir-clear-btn" aria-label="Close" onclick="toggleChatDrawer(false)">&times;</button>
     </div>
   </div>
-  <div class="drawer-body" id="chat-body"></div>
+  <div class="assistant-source" id="assistant-source"></div>
+  <div class="mode-panel" id="mode-panel"></div>
+  <p id="mode-description"></p>
+  <div class="drawer-body" id="chat-body" role="log" aria-live="polite"></div>
   <form class="drawer-foot" id="chat-form">
-    <input type="text" class="ir-search-input" id="chat-input" style="border:1px solid var(--border-strong);border-radius:6px;padding:7px 10px;" placeholder="Ask SQL, Agent, or Docs..." />
+    <textarea rows="1" dir="auto" class="ir-search-input" id="chat-input" aria-labelledby="drawer-title"></textarea>
     <button type="submit" class="btn primary" id="chat-send-btn">Send</button>
   </form>
 </aside>
@@ -995,7 +1092,7 @@ const PALETTE = ['#126b87', '#d97724', '#2563EB', '#D97706', '#059669', '#7C3AED
 
 const I18N = {
   fa: {
-    brand: 'اپلیکیشن گزارش‌ساز مبتنی بر هوش مصنوعی',
+    brand: 'گزارش‌های تعاملی',
     connectDb: 'منابع داده',
     aiChat: 'دستیار AI',
     langToggle: 'EN',
@@ -1028,7 +1125,7 @@ const I18N = {
     extraColNone: '— بدون ستون اضافی —',
     countOpt: '* (تعداد ردیف‌ها)',
     runBtn: 'اجرا',
-    searchPlaceholderAI: 'با هوش مصنوعی جستجو کنید... مثلاً: صفحات دارای نام فارسی را نمودار کن',
+    searchPlaceholderAI: 'درباره جدول بپرسید، فیلتر اضافه کنید یا نمودار بسازید…',
     traceBtn: 'ردیابی',
     verifiedLbl: 'تایید شده روی دیتابیس',
     repairedLbl: 'تایید شده (اصلاح خودکار SQL)',
@@ -1041,11 +1138,11 @@ const I18N = {
     copied: 'کپی شد',
   },
   en: {
-    brand: 'AI Interactive Report System',
+    brand: 'Interactive reports',
     connectDb: 'Data sources',
-    aiChat: 'AI Chat',
+    aiChat: 'AI assistant',
     langToggle: 'فارسی',
-    searchPlaceholderAI: 'Ask AI to filter, sort, or chart... e.g. Pie chart of sales by region',
+    searchPlaceholderAI: 'Ask about this table, add a filter or create a chart…',
     searchPlaceholderRow: 'Search rows in report...',
     searchWithAI: 'Search with AI',
     rowSearch: 'Row Search',
@@ -1155,7 +1252,7 @@ async function apiFetch(path, opts = {}) {
   let res;
   try {
     const longRequest = /ai_search|chat|db\//.test(path);
-    res = await fetch(path, { ...opts, headers, signal: AbortSignal.timeout(longRequest ? 310000 : 65000) });
+    res = await fetch(path, { ...opts, headers, signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(310000)]) : AbortSignal.timeout(longRequest ? 310000 : 65000) });
   } catch (err) {
     throw new Error(err.name === 'TimeoutError'
       ? local('The request timed out. Try a smaller dataset or check the database connection.', 'مهلت درخواست تمام شد. اتصال را بررسی کنید یا داده کمتری انتخاب کنید.')
@@ -1179,6 +1276,7 @@ function setLang(lang) {
   document.documentElement.dir = state.lang === 'fa' ? 'rtl' : 'ltr';
   updateStaticLabels();
   renderAll();
+  renderChat();
 }
 
 function updateStaticLabels() {
@@ -1189,10 +1287,12 @@ function updateStaticLabels() {
   document.getElementById('open-chat-btn').textContent = t('aiChat');
   document.getElementById('lang-btn').textContent = t('langToggle');
   const runBtn = document.getElementById('search-run-btn');
-  if (runBtn) runBtn.textContent = t('runBtn');
+  if (runBtn) runBtn.textContent = state.busy ? local('Working…','در حال اجرا…') : t('runBtn');
   const traceBtn = document.getElementById('toggle-trace-btn');
   if (traceBtn) traceBtn.textContent = t('traceBtn');
-  document.getElementById('search-input').placeholder = state.searchMode === 'ai' ? t('searchPlaceholderAI') : t('searchPlaceholderRow');
+  document.getElementById('search-input').placeholder = state.searchMode === 'ai'
+    ? (state.pendingClarification ? local('Type your answer or choose an option…','پاسخ خود را وارد کنید یا یک گزینه را انتخاب کنید…') : t('searchPlaceholderAI'))
+    : t('searchPlaceholderRow');
   const labels = {
     'fm-title':'Add filter','fm-col-lbl':'Column','fm-op-lbl':'Condition','fm-val-lbl':'Value',
     'cm-title':'Choose columns','dbm-title':'Data sources','dbm-sub':'Choose a sample database, import a file or connect to a database.',
@@ -1200,7 +1300,7 @@ function updateStaticLabels() {
     'lbl-chart-type':'Chart type','lbl-chart-agg':'Aggregation','lbl-chart-label':'Group by','lbl-chart-label2':'Second group (optional)',
     'lbl-chart-val':'Value','lbl-chart-cartesian':'Include missing combinations as zero','lbl-chart-title-in':'Chart title',
     'lbl-chart-extra':'Extra details (optional)','lbl-chart-sort':'Sort by',
-    'ec-cancel':'Cancel','ec-apply':'Apply chart','drawer-title':'SQL assistant'
+    'ec-cancel':'Cancel','ec-apply':'Apply chart','drawer-title':'Data assistant'
   };
   for (const [id,label] of Object.entries(labels)) {
     const node = document.getElementById(id);
@@ -1325,6 +1425,8 @@ function editDictionary() {
 
 let conversation;
 function newConversation() {
+  state.aiBanner?.controller?.abort();
+  if (state.chatBusy) chatController.abort();
   conversation = {id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2), turns:[]};
   state.chatMessages = [];
   renderChat();
@@ -1341,7 +1443,7 @@ function saveConversation(turn) {
   conversation.updated = Date.now();
   conversation.report = snapshot();
   conversation.mode = byId('chat-mode-sel').value;
-  conversation.chat = state.chatMessages.filter(m => !m.loading).map(({rows,attribution,...msg}) => msg);
+  conversation.chat = state.chatMessages.filter((m,i,list) => !m.loading && !m.failed && !list[i+1]?.loading && !list[i+1]?.failed).map(({rows,attribution,...msg}) => msg);
   writeLocal(contextKey()+':thread:'+conversation.id,conversation);
 }
 function openHistory() {
@@ -1548,6 +1650,7 @@ async function startApp() {
 }
 async function fetchReport() {
   const id = ++requestId;
+  state.aiBanner?.controller?.abort();
   state.failure = null;
   if (state.aiBanner?.loading || state.aiBanner?.isError) state.aiBanner = null;
   state.lastResult = null;
@@ -1611,11 +1714,17 @@ async function runAISearch(promptText, opts = {}) {
   state.busy = true;
   const runBtn = document.getElementById('search-run-btn');
   if (runBtn) runBtn.disabled = true;
-  state.aiBanner = { text: t('runningAI'), isError: false, loading: true };
+  const controller = new AbortController();
+  const previousBanner = state.aiBanner;
+  state.showTrace = false;
+  state.showSql = false;
+  state.aiBanner = { text: t('runningAI'), isError: false, loading: true, controller };
+  updateStaticLabels();
   renderBanner();
 
   try {
     const res = await apiFetch('/api/ui/report/ai_search', {
+      signal:controller.signal,
       method: 'POST',
       body: JSON.stringify({
         table: state.table,
@@ -1671,14 +1780,27 @@ async function runAISearch(promptText, opts = {}) {
       };
     }
     saveConversation({prompt:q, answer:res.ai_answer, sql:res.sql, chartSql:res.chart_sql});
-    byId('search-input').select();
+    const input = byId('search-input');
+    if (input.value === q && !byId('chat-drawer-bg').classList.contains('open')) {
+      if (state.pendingClarification) input.value = '';
+      else input.select();
+      input.focus();
+    }
   } catch (ex) {
     if (id !== requestId) return;
-    state.aiBanner = { text: local('AI request failed. Check the model service or use Row Search. ', 'درخواست هوش مصنوعی ناموفق بود. سرویس مدل را بررسی یا از جستجوی ردیف استفاده کنید. ') + ex.message, isError: true };
+    if (controller.signal.aborted) {
+      state.aiBanner = previousBanner;
+      return;
+    }
+    state.aiBanner = {
+      text: local('The request failed. Your report is unchanged.', 'درخواست انجام نشد. گزارش شما تغییری نکرده است.'),
+      isError:true, detail:ex.message, retry:() => runAISearch(q, opts),
+      clarification:clarCtx
+    };
     if (!state.lastResult) state.failure = {detail:ex.message, startup:false};
   } finally {
     state.busy = false;
-    if (runBtn) runBtn.disabled = false;
+    if (runBtn) { runBtn.disabled = false; runBtn.textContent = t('runBtn'); }
     if (id === requestId) renderAll();
   }
 }
@@ -1697,6 +1819,8 @@ function pickReportClarification(idx) {
 function dismissReportClarification() {
   state.pendingClarification = null;
   state.aiBanner = null;
+  saveConversation();
+  updateStaticLabels();
   renderBanner();
 }
 
@@ -1741,6 +1865,7 @@ function setSearchMode(mode, refresh = true) {
     document.getElementById('search-input').value = '';
   }
   state.searchMode = mode;
+  if (switching && state.pendingClarification) dismissReportClarification();
   updateStaticLabels();
   renderSearchPills();
   document.getElementById('search-input').focus();
@@ -1882,6 +2007,10 @@ function renderBanner() {
   const traceBtn = document.getElementById('toggle-trace-btn');
   const traceEl = document.getElementById('trace-drawer');
   const sqlEl = document.getElementById('sql-drawer');
+  const loading = !!state.aiBanner?.loading;
+  byId('toggle-sql-btn').hidden = loading || !!state.aiBanner?.isError;
+  byId('close-banner-btn').hidden = loading;
+  byId('search-form').setAttribute('aria-busy',String(loading));
 
   // Update row count pill in subbar
   const rcPill = document.getElementById('row-count-pill');
@@ -1903,13 +2032,20 @@ function renderBanner() {
   } else {
     el.className = 'ai-banner show' + (state.aiBanner.isError ? ' error' : (state.aiBanner.isClarify ? ' clarify' : ''));
     txt.innerHTML = (state.aiBanner.loading ? '<span class="spinner" style="margin-inline-end:8px;vertical-align:middle;"></span>' : '') + `<strong>${esc(state.aiBanner.text)}</strong>`;
+    if (loading) {
+      txt.innerHTML += ` <button class="btn sm" onclick="state.aiBanner.controller.abort()">${local('Stop','توقف')}</button>`;
+    }
+    if (state.aiBanner.retry) {
+      txt.innerHTML += ` <button class="btn sm" id="retry-report" onclick="state.aiBanner.retry()">${local('Retry','تلاش مجدد')}</button>` + errorDetails(state.aiBanner.detail);
+    }
     const clar = state.aiBanner.clarification;
-    if (clar && clar.options && clar.options.length) {
+    if (clar) {
       clarEl.innerHTML = `
         ${clar.reason ? `<div class="clarify-reason">${esc(clar.reason)}</div>` : ''}
         <div class="clarify-options">
-          ${clar.options.map((o, i) => `<button type="button" class="clarify-opt-btn" onclick="pickReportClarification(${i})">${esc(o.label)}</button>`).join('')}
-          <button type="button" class="clarify-opt-btn" style="border-style:dashed;opacity:.75;" onclick="dismissReportClarification()" title="${state.lang === 'fa' ? 'بستن' : 'Dismiss'}">&times;</button>
+          ${(clar.options || []).map((o, i) => `<button type="button" class="clarify-opt-btn" onclick="pickReportClarification(${i})">${esc(o.label)}</button>`).join('')}
+          <button type="button" class="clarify-opt-btn" onclick="byId('search-input').focus()">${local('Type an answer','پاسخ خود را بنویسید')}</button>
+          <button type="button" class="btn sm" onclick="dismissReportClarification()">${local('Dismiss','انصراف')}</button>
         </div>
       `;
     } else {
@@ -2059,7 +2195,7 @@ function renderWorkspace() {
             <th scope="col">${local('View','نمایش')}</th>
             ${cols.map(c => {
               const arrow = state.sortBy === c.name ? (state.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
-              return `<th scope="col" aria-sort="${arrow ? (state.sortDir === 'desc' ? 'descending' : 'ascending') : 'none'}"><button data-col="${esc(c.name)}" onclick="sortByColumn(this.dataset.col)">${esc(colLabel(c))}${arrow || ' ⇅'}</button></th>`;
+              return `<th scope="col" aria-sort="${arrow ? (state.sortDir === 'desc' ? 'descending' : 'ascending') : 'none'}"><button data-col="${esc(c.name)}" onclick="sortByColumn(this.dataset.col)">${esc(colLabel(c))}${arrow || '<span aria-hidden="true"> ⇅</span>'}</button></th>`;
             }).join('')}
           </tr>
         </thead>
@@ -2129,38 +2265,10 @@ function renderActionsMenu() {
 }
 
 function renderAiSuggestions() {
-  const dbId = (state.meta && state.meta.database && state.meta.database.db_id) || '';
-  let prompts = [];
-  if (dbId === 'core_app_fa' && state.table === 'SYSTEM_PAGES') {
-    prompts = [
-      'آنهایی که نام فارسی دارند را بصورت لیست نمایش بده',
-      'بصورت نمودار دایره ای نمایش بده و شماره صفحه را هم نمایش بده',
-      'نمودار میله ای هم',
-      'فقط صفحات فعال با بازدید بالای ۵۰۰ را نشان بده',
-      'همه فیلترها را پاک کن'
-    ];
-  } else if (dbId === 'core_app_fa' && state.table === 'PRODUCTION_ORDERS') {
-    prompts = [
-      'سفارشات فعال را بصورت لیست نمایش بده',
-      'مجموع مبلغ کل بر اساس نوع ماشین را بصورت نمودار میله ای نمایش بده',
-      'نمودار دایره ای تعداد سفارش بر اساس وضعیت',
-      'سفارشات با متراژ بیشتر از ۵۰۰'
-    ];
-  } else if (dbId === 'enterprise_erp') {
-    prompts = [
-      'Show completed orders as a pie chart of total sales by region',
-      'Switch to bar chart',
-      'Filter orders where total sales > 50000 sorted descending',
-      'Show bubble chart of quantity, unit price, and total sales by category'
-    ];
-  } else {
-    prompts = [
-      `Show a pie chart of row count grouped by the first category column in ${state.table}`,
-      'Switch to bar chart',
-      'Show top 10 rows sorted descending',
-      'Clear all filters'
-    ];
-  }
+  const prompts = starterPrompts('agent').slice(1);
+  if (state.chartConfig?.enabled) prompts.unshift(local('Show labels instead of values', 'نام را به جای مقدار نشان بده'));
+  if (state.filters.length) prompts.push(local('Clear all filters','همه فیلترها را پاک کن'));
+  if (!prompts.length) prompts.push(local('Show all rows','همه ردیف‌ها را نمایش بده'));
   document.getElementById('ai-suggest-menu').innerHTML = `
     <div class="dropdown-hdr">${esc(t('aiExamplesHdr'))}</div>
     ${prompts.map(p => `<button type="button" class="dropdown-item" onclick="closeMenus();setSearchMode('ai',false);runAISearch(this.textContent);">${esc(p)}</button>`).join('')}
@@ -3273,9 +3381,14 @@ function dl(name, txt, mime) { const a = document.createElement('a'); a.href = U
 
 /* ---------------- SLIDE-OVER AI CHAT / AGENT / DOCS DRAWER ---------------- */
 function toggleChatDrawer(open) {
+  const wasOpen = byId('chat-drawer-bg').classList.contains('open');
   document.getElementById('chat-drawer-bg').classList.toggle('open', open);
   document.getElementById('chat-drawer').style.display = open ? 'flex' : 'none';
-  if (open) renderChat();
+  document.querySelector('.app').inert = open;
+  if (open) {
+    renderChat();
+    byId('chat-input').focus();
+  } else if (wasOpen) byId('open-chat-btn').focus();
 }
 function clearAssistant() {
   if (state.chatBusy || !conversation) return;
@@ -3287,18 +3400,96 @@ function clearAssistant() {
   }
   renderChat();
 }
+function starterPrompts(mode) {
+  if (mode === 'chat') return [
+    local('How do I choose a chart for my report?', 'چطور برای گزارشم نمودار مناسب انتخاب کنم؟'),
+    local('Explain the difference between SUM and COUNT.', 'تفاوت SUM و COUNT را توضیح بده.')
+  ];
+  if (mode === 'rag') return [
+    local('How can I fix a playback issue?', 'چطور مشکل پخش ویدیو را حل کنم؟'),
+    local('How do I update my subscription?', 'چطور اشتراکم را تغییر بدهم؟')
+  ];
+  const cols = getActiveTableMeta()?.column_meta.filter(c => !c.is_lob) || [];
+  const category = cols.find(c => !c.is_numeric && /status|type|region|category|city|وضعیت|گروه/i.test(c.name))
+                || cols.find(c => !c.is_numeric);
+  const value = cols.find(c => c.is_numeric && !/(^|_)id$|code|key/i.test(c.name));
+  const table = state.table;
+  if (!table) return [];
+  const prompts = [local(`Count all rows in ${table}`, `تعداد ردیف‌های جدول ${table} را نشان بده`)];
+  if (category) prompts.push(local(`Chart row counts by ${category.name} in ${table}`,
+    `تعداد ردیف‌های ${table} را به تفکیک ${category.name} نمودار کن`));
+  if (value) prompts.push(local(`Sort ${table} by ${value.name}, highest first`,
+    `جدول ${table} را بر اساس ${value.name} به ترتیب نزولی مرتب کن`));
+  return prompts;
+}
+
+function setAssistantMode(mode) {
+  if (state.chatBusy) return;
+  byId('chat-mode-sel').value = mode;
+  renderChat();
+  byId('chat-input').focus();
+}
+
+function chatHeader(mode) {
+  const modes = {
+    agent:[local('Agent','عامل'),local('Checks the database and asks for details when needed.', 'داده‌ها را بررسی می‌کند و در صورت نیاز سؤال تکمیلی می‌پرسد.')],
+    sql:['SQL', local('Generates a read-only query and shows its results.', 'یک پرس‌وجوی فقط‌خواندنی می‌سازد و نتیجه را نمایش می‌دهد.')],
+    rag:[local('Docs','اسناد'), local('Searches the local support documentation.', 'در مستندات محلی پشتیبانی جستجو می‌کند.')],
+    chat:[local('Chat','گفتگو'),local('Answers general questions without querying your data.', 'بدون اجرای پرس‌وجو به سؤال‌های عمومی پاسخ می‌دهد.')]
+  };
+  byId('mode-panel').innerHTML = Object.entries(modes).map(([id,[title]]) =>
+    `<button aria-pressed="${mode===id}" ${state.chatBusy?'disabled':''} onclick="setAssistantMode('${id}')">${title}</button>`).join('');
+  byId('mode-description').textContent = modes[mode][1];
+  byId('assistant-source').innerHTML = `<bdi>${esc(state.table)}</bdi><span>· ${getActiveTableMeta()?.column_meta.length || 0} ${local('columns','ستون')}</span>`;
+  byId('assistant-source').hidden = !['agent','sql'].includes(mode) || !state.table;
+  byId('chat-input').placeholder = local('Ask a question…','سؤال خود را بنویسید…');
+  byId('chat-send-btn').textContent = state.chatBusy ? local('Stop','توقف') : local('Send','ارسال');
+  byId('clear-chat').textContent = local('Clear','پاک کردن');
+  byId('clear-chat').disabled = state.chatBusy;
+  byId('chat-body').setAttribute('aria-busy',String(state.chatBusy));
+}
+function errorDetails(message) {
+  return `<details class="error-detail"><summary>${local('Technical details','جزئیات فنی')}</summary><div dir="auto">${esc(message)}</div></details>`;
+}
+function retryChat(idx) {
+  const prev = state.chatMessages[idx-1];
+  if (state.chatBusy || !prev || !state.chatMessages[idx]?.failed) return;
+  state.chatMessages.splice(idx-1,2);
+  submitChatPrompt(prev.content);
+}
+let chatController;
+
 function renderChat() {
-  const body = document.getElementById('chat-body');
-  if (!state.chatMessages.length) {
-    body.innerHTML = `<div class="empty-state">${state.lang === 'fa' ? 'سوال SQL، تحلیل عامل هوشمند (Agent) یا جستجوی مستندات بپرسید. در موارد مبهم، دستیار از شما سوال شفاف‌سازی می‌پرسد.' : 'Ask multi-table SQL, Agent tool analysis, or RAG Docs questions. For ambiguous queries, the agent asks clarifying options before running.'}</div>`;
+  const body = byId('chat-body');
+  const mode = byId('chat-mode-sel').value;
+  chatHeader(mode);
+  if (!state.chatMessages.some(m => m.mode === mode)) {
+    const prompts = starterPrompts(mode);
+    body.innerHTML = `<section class="assistant-start">
+      <span class="spark" aria-hidden="true">${byId('ai-suggest-btn').querySelector('svg').outerHTML}</span>
+      <h3>${local('What would you like to explore?', 'چه چیزی را بررسی کنیم؟')}</h3>
+      ${prompts.map(text => `<button type="button">${esc(text)}</button>`).join('')}
+    </section>`;
+    body.querySelectorAll('button').forEach(button => {
+      button.onclick = () => {
+        byId('chat-input').value = button.textContent;
+        byId('chat-input').dispatchEvent(new Event('input'));
+        byId('chat-input').focus();
+      };
+    });
     return;
   }
+  const lastAnswer = state.chatMessages.findLastIndex(m => m.mode === mode && m.role === 'assistant' && !m.failed);
   const chartsToDraw = [];
   body.innerHTML = state.chatMessages.map((m, idx) => {
-    if (m.role === 'user') return `<div class="chat-msg user">${esc(m.content)}</div>`;
-    if (m.loading) return `<div class="chat-msg ai"><span class="spinner"></span> Running ${esc(m.mode.toUpperCase())}...</div>`;
+    if (m.mode !== mode) return '';
+    if (m.role === 'user') return `<div class="chat-msg user" dir="auto">${esc(m.content)}</div>`;
+    if (m.loading) return `<div class="chat-msg ai"><span class="spinner"></span> ${local('Working on your question…','در حال بررسی سؤال شما…')}</div>`;
+    if (m.failed) return `<div class="chat-msg ai failed">${local('The request failed. Try again or edit your question.', 'درخواست انجام نشد. دوباره تلاش کنید یا سؤال را ویرایش کنید.')}
+      ${errorDetails(m.content)}<div class="chat-meta"><button class="btn sm" onclick="retryChat(${idx})">${local('Retry','تلاش مجدد')}</button>
+      <button class="btn sm" onclick="byId('chat-input').value=state.chatMessages[${idx-1}].content;byId('chat-input').focus()">${local('Edit','ویرایش')}</button></div></div>`;
     let extra = '';
-    if (m.clarification && m.clarification.options && m.clarification.options.length) {
+    if (idx === lastAnswer && m.clarification?.options?.length) {
       extra += `
         ${m.clarification.reason ? `<div class="clarify-reason" style="margin-top:4px;">${esc(m.clarification.reason)}</div>` : ''}
         <div class="clarify-options">
@@ -3322,7 +3513,7 @@ function renderChat() {
       extra += `<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:var(--soft);">${esc(t('traceBtn'))} (${m.attribution.steps.length})</summary><div style="margin-top:4px;padding:6px 8px;background:#fff;border:1px solid var(--border);border-radius:6px;">${renderTraceHtml(m.attribution)}</div></details>`;
     }
     const attrHtml = m.attribution ? `<div style="margin-top:8px;">${renderAttributionHtml(m.attribution)}</div>` : '';
-    return `<div class="chat-msg ai"><div>${esc(m.content || '')}</div>${extra}${attrHtml}<div style="font-size:11px;color:var(--muted);margin-top:5px;">${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</div></div>`;
+    return `<div class="chat-msg ai"><div class="answer" dir="auto">${esc(m.content || '')}</div>${extra}${attrHtml}<div style="font-size:11px;color:var(--muted);margin-top:5px;">${esc(m.mode.toUpperCase())} · ${m.latency_s || 0}s</div></div>`;
   }).join('');
   chartsToDraw.forEach(c => drawChart(c.id, c.chart, 210));
   body.scrollTop = body.scrollHeight;
@@ -3340,10 +3531,12 @@ async function submitChatPrompt(promptTxt, opts = {}) {
   const mode = document.getElementById('chat-mode-sel').value;
   if (!txt || state.chatBusy || !conversation) return;
   const current = conversation;
-  const prevAi = [...state.chatMessages].reverse().find(m => m.role === 'assistant' && m.mode === mode && !m.loading);
+  chatController = new AbortController();
+  byId('chat-input').readOnly = true;
+  const prevAi = state.chatMessages.findLast(m => m.role === 'assistant' && m.mode === mode && !m.loading && !m.failed);
   const clarCtx = opts.clarificationContext || (prevAi && prevAi.clarification) || null;
   const history = state.chatMessages
-    .filter(m => m.mode === mode && !m.loading && m.content)
+    .filter((m,i,list) => m.mode === mode && !m.loading && !m.failed && !list[i+1]?.failed && m.content)
     .slice(-6)
     .map(m => ({ role: m.role, content: m.content.slice(0,1500), sql:m.sql }));
   state.chatMessages.push({ role: 'user', mode, content: txt });
@@ -3352,6 +3545,7 @@ async function submitChatPrompt(promptTxt, opts = {}) {
   renderChat();
   try {
     const res = await apiFetch('/api/ui/chat', {
+      signal:chatController.signal,
       method: 'POST',
       body: JSON.stringify({
         mode,
@@ -3378,23 +3572,41 @@ async function submitChatPrompt(promptTxt, opts = {}) {
     };
   } catch (ex) {
     if (current !== conversation) return;
+    if (chatController.signal.aborted) {
+      state.chatMessages.splice(-2);
+      byId('chat-input').value = txt;
+      return;
+    }
     state.chatMessages[state.chatMessages.length - 1] = {
-      role: 'assistant', mode, content: 'Error: ' + ex.message,
+      role: 'assistant', mode, failed:true, content: ex.message,
       attribution: { status: 'error', verified: false }, latency_s: 0
     };
   } finally {
     state.chatBusy = false;
+    byId('chat-input').readOnly = false;
     if (current === conversation) saveConversation();
     renderChat();
   }
 }
 
+byId('chat-input').addEventListener('input', e => {
+  e.target.style.height = 'auto';
+  e.target.style.height = e.target.scrollHeight+'px';
+});
+byId('chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!state.chatBusy) byId('chat-form').requestSubmit();
+  }
+});
 document.getElementById('chat-form').addEventListener('submit', e => {
   e.preventDefault();
+  if (state.chatBusy) return chatController.abort();
   const inp = document.getElementById('chat-input');
   const promptTxt = inp.value.trim();
   if (!promptTxt || state.chatBusy) return;
   inp.value = '';
+  inp.style.height = 'auto';
   submitChatPrompt(promptTxt);
 });
 
@@ -3443,10 +3655,10 @@ document.getElementById('open-chat-btn').addEventListener('click', () => toggleC
 document.getElementById('toggle-sql-btn').addEventListener('click', toggleSql);
 document.getElementById('toggle-trace-btn').addEventListener('click', toggleTrace);
 document.getElementById('close-banner-btn').addEventListener('click', () => {
-  state.aiBanner = null; state.pendingClarification = null; state.showTrace = false; renderBanner();
+  state.showTrace = false; dismissReportClarification();
 });
 document.addEventListener('keydown', e => {
-  const activeModal = document.querySelector('.modal-bg.open');
+  const activeModal = document.querySelector('.modal-bg.open') || (byId('chat-drawer-bg').classList.contains('open') && byId('chat-drawer'));
   if (activeModal && e.key === 'Tab') {
     const nodes = [...activeModal.querySelectorAll('input,textarea,button,select,summary,[tabindex="0"]')].filter(n=>n.getClientRects().length && !n.disabled);
     const edge = e.shiftKey ? nodes[0] : nodes.at(-1);
