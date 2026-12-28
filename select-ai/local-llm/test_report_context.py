@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from apex_backend import ApexSelectAIBackend
-from report_context import Dictionary, label_request, recent_turns
+from report_context import Dictionary, SchemaContext, label_request, recent_turns
 from snapshot_database import snapshot
 
 
@@ -134,6 +134,187 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(result["filters"][1]["value"], "1")
         for text in ["west only", "Invoice ledger", "Lifecycle", "Pending", "West"]:
             self.assertIn(text, str(model.call_args))
+
+    def test_followup_deltas_and_disabled_filters(self):
+        current = [dict(column="region", op="eq", value="a"),
+                   dict(column="cost", op="gte", value=5),
+                   dict(column="cost", op="lt", value=8),
+                   dict(column="state", op="eq", value=0, enabled=False)]
+        config = dict(enabled=True, type="pie", label_column="state", label_mode="label",
+                      aggregation="sum", value_column="cost")
+        for action in ("keep", "add", "replace"):
+            plan = dict(view="report", filters_action=action,
+                        chart_config={"type":"bar", "aggregation":"count", "label_mode":"auto"},
+                        filters=[dict(column="state", op="eq", value="Approved")])
+            for resolved in (True, False):
+                with self.subTest(action=action, resolved=resolved), patch.object(
+                        self.db, "_call_llm", return_value=({"content":json.dumps(plan)},0)):
+                    result = self.db.handle_report_ai_search(dict(self.request, prompt="only approved",
+                        filters=current, chart_config=config, view="chart",
+                        resolved_plan=plan if resolved else None))
+                    self.assertEqual([row["cost"] for row in result["rows"]], [6])
+                    self.assertEqual(len(result["filters"]), 5)
+                    self.assertFalse(result["filters"][3]["enabled"])
+                    self.assertEqual(result["chart"]["values"], [6])
+                    self.assertEqual(result["view"], "chart")
+        plan = dict(filters_action="replace", filters=[dict(column="cost", op="gt", value=5)])
+        result = self.db.handle_report_ai_search(dict(self.request, prompt="change the minimum",
+            filters=current, resolved_plan=plan))
+        self.assertEqual([f["op"] for f in result["filters"]], ["eq", "lt", "eq", "gt"])
+        result = self.db.handle_report_ai_search(dict(self.request, prompt="clear all filters",
+            filters=current, resolved_plan=dict(filters_action="clear")))
+        self.assertEqual(result["total_rows"], 3)
+
+    def test_set_union_and_presentation_with_row_search(self):
+        current = [dict(column="region", op="in", value=["a", "x"])]
+        plan = dict(filters_action="replace", filters=[dict(column="region", op="eq", value="East")])
+        result = self.db.handle_report_ai_search(dict(self.request, prompt="add East", filters=current,
+            resolved_plan=plan))
+        self.assertEqual(result["total_rows"], 3)
+        self.assertEqual(len(result["filters"]), 2)
+        repeated = self.db.handle_report_ai_search(dict(self.request, prompt="add East",
+            filters=result["filters"], resolved_plan=plan))
+        self.assertEqual(len(repeated["filters"]), 2)
+        result = self.db.handle_report_ai_search(dict(self.request, prompt="show labels and values",
+            row_search={"column":"region", "query":"b"}, filters=repeated["filters"],
+            chart_config=dict(enabled=True, type="pie", label_column="state", aggregation="sum", value_column="cost")))
+        self.assertEqual(result["chart"]["labels"], ["Approved"])
+        self.assertEqual(result["chart"]["values"], [7])
+        self.assertEqual(result["chart"]["label_mode"], "both")
+        self.assertEqual(label_request("برچسب ها را روی نمودار نمایش بده"), "label")
+        self.assertEqual(label_request("hide data labels"), "none")
+        self.assertIsNone(label_request("add labels and filter cost above 5"))
+
+    def test_manual_filter_labels_survive_refresh(self):
+        first = self.db.run_report_query(dict(self.request, filters=[
+            dict(column="state", op="eq", value="Approved", label=""),
+            dict(column="region", op="eq", value="West", label="")]))
+        second = self.db.run_report_query(dict(self.request, filters=first["filters"]))
+        self.assertEqual(first["rows"], second["rows"])
+        self.assertEqual([r["cost"] for r in second["rows"]], [6])
+        self.assertIn("Approved", second["filters"][0]["label"])
+
+    def test_join_chips_are_applied_before_aggregation(self):
+        sql = ('SELECT "i".region, SUM("i".cost) AS total FROM "invoices" i '
+               'JOIN states ON code=i.state GROUP BY i.region')
+        result = self.db.handle_report_ai_search(dict(self.request, prompt="only approved", custom_sql=sql,
+            filters=[dict(column="region", op="eq", value="a")],
+            resolved_plan=dict(filters=[dict(column="state", op="eq", value="Approved")])))
+        self.assertEqual(result["rows"], [{"region":"a","total":6}])
+        self.assertEqual(result["custom_sql"], sql)
+        result["filters"][1]["enabled"] = False
+        again = self.db.run_report_query(dict(self.request, custom_sql=sql, filters=result["filters"]))
+        self.assertEqual(again["rows"], [{"region":"a","total":11}])
+        with self.assertRaisesRegex(ValueError, "filter a join"):
+            self.db.run_report_query(dict(self.request, filters=result["filters"], custom_sql="SELECT * FROM states"))
+
+    def test_clarification_chart_patch_replaces_matrix(self):
+        cfg = dict(enabled=True, type="pie", aggregation="sum", value_column="cost",
+                   label_column="state", secondary_label_column="region", group_by=["state","region"],
+                   cartesian_product=True, label_mode="label")
+        plan = dict(action="clarify", intent_analysis={"missing_or_ambiguous":[{"dimension":"grouping"}]},
+                    clarification={"question":"Which group?", "options":[{"label":"region",
+                        "plan":{"chart_config":{"label_column":"region"}}}]})
+        with patch.object(self.db, "_call_llm", return_value=({"content":json.dumps(plan)},0)):
+            first = self.db.handle_report_ai_search(dict(self.request, prompt="regroup", view="chart", chart_config=cfg))
+            clar = first["clarification"]
+            answer = self.db.handle_report_ai_search(dict(self.request, prompt="region", view="chart",
+                chart_config=cfg, clarification_context=clar, resolved_plan=clar["options"][0]["resolved_plan"]))
+        self.assertEqual(answer["chart"]["type"], "pie")
+        self.assertEqual(answer["chart"]["labels"], ["West","East"])
+        self.assertEqual(answer["chart"]["values"], [11,7])
+        self.assertEqual(answer["chart"]["label_mode"], "label")
+
+    def test_declared_keys_and_wide_schema(self):
+        noise = "".join(f"CREATE TABLE a{i:03} (dummy TEXT, extra TEXT, more INTEGER);" for i in range(100))
+        cols = ", ".join(f"column{i} INTEGER" for i in range(100))
+        self.db.import_data_bytes(filename="wide.sql", raw_bytes=(noise + f"""
+            CREATE TABLE z_status (code INTEGER PRIMARY KEY, title TEXT);
+            CREATE TABLE z_orders (id INTEGER PRIMARY KEY, {cols}, state_id INTEGER REFERENCES z_status,
+                                    amount INTEGER, tax INTEGER GENERATED ALWAYS AS (amount/10) VIRTUAL);
+            INSERT INTO z_status VALUES (1,'Pending'),(2,'Approved');
+            INSERT INTO z_orders(id,state_id,amount) VALUES (11,1,20),(19,1,21),(51,2,22);
+        """).encode())
+        table = self.db._resolve_table("z_orders")
+        self.assertIn("tax", table["columns"])
+        request = dict(table="z_orders", prompt="sum amount by z_status and tax")
+        schema = SchemaContext(self.db, table, request)
+        self.assertEqual(schema.order[:2], ["z_orders", "z_status"])
+        prof = self.db._profile_table_columns(table, False, schema)
+        roles = {c["name"]:c["role"] for c in prof["columns"]}
+        self.assertEqual(roles["amount"], "measure")
+        self.assertEqual(roles["id"], "unique_key")
+        self.assertEqual(roles["state_id"], "category")
+        for mode in ("report", "sql", "agent"):
+            with self.subTest(mode=mode), patch.object(self.db, "_call_llm", side_effect=RuntimeError("captured")) as model:
+                with self.assertRaisesRegex(RuntimeError, "captured"):
+                    if mode == "report":
+                        self.db.handle_report_ai_search(request)
+                    else:
+                        self.db.handle_chat(dict(request, mode=mode))
+                content = str(model.call_args)
+                self.assertIn('FOREIGN KEY ("state_id") REFERENCES "z_status" ("code")', content)
+                self.assertIn('"amount" INTEGER', content)
+                self.assertIn('"title" TEXT', content)
+        config = dict(enabled=True, label_column="state_id", label_mode="label",
+                      aggregation="sum", value_column="amount")
+        result = self.db.run_report_query(dict(request, chart_config=config,
+            dictionary={"columns":{"state_id":{"values":{"1":"In review"}}}}))
+        self.assertEqual(result["chart"]["labels"], ["In review","Approved"])
+        self.assertEqual(result["chart"]["values"], [41,22])
+
+    def test_compound_key_and_duplicate_titles(self):
+        self.db.import_data_bytes(filename="shop.sql", raw_bytes=b"""
+            CREATE TABLE shops(zone TEXT, code TEXT, title TEXT, PRIMARY KEY(zone, code));
+            CREATE TABLE orders(zone TEXT, shop_id TEXT, amount INT,
+              FOREIGN KEY(zone,shop_id) REFERENCES shops(zone,code));
+            INSERT INTO shops VALUES ('A','1','North'),('B','1','South');
+            INSERT INTO orders VALUES ('A','1',5),('B','1',12);
+        """)
+        t = self.db._resolve_table("orders")
+        self.assertIn('FOREIGN KEY ("zone", "shop_id") REFERENCES "shops" ("zone", "code")',
+                      SchemaContext(self.db, t, {}).describe())
+        cfg = dict(enabled=True, label_column="shop_id", label_mode="label")
+        for docs in ({}, {"columns":{"shop_id":{"lookup":{"table":"shops","key":"code","title":"title"}}}}):
+            res = self.db.run_report_query(dict(table="orders", chart_config=cfg, dictionary=docs))
+            self.assertEqual(res["chart"]["labels"], ["1"])
+
+    def test_numeric_code_is_a_dimension_not_a_measure(self):
+        cfg = dict(enabled=True, type="bar", aggregation="sum", value_column="state", label_column="region")
+        plan = dict(view="chart", chart_config=cfg, filters=[dict(column="cost",op="gte",value=6)])
+        with patch.object(self.db, "_call_llm", return_value=({"content":json.dumps(plan)},0)) as model:
+            first = self.db.handle_report_ai_search(dict(self.request, prompt="chart totals by region"))
+            self.assertTrue(first["needs_clarification"])
+            self.assertEqual(first["total_rows"], 2)
+            clar = first["clarification"]
+            result = self.db.handle_report_ai_search(dict(self.request, prompt="total cost",
+                filters=first["filters"], clarification_context=clar, resolved_plan=clar["options"][0]["resolved_plan"]))
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(result["chart"]["values"], [7,6])
+        self.assertEqual(result["chart"]["value_key"], "cost")
+        sql = "SELECT state, region, COUNT(*) AS cnt FROM invoices GROUP BY state, region"
+        result = self.db.run_report_query(dict(self.request, custom_sql=sql,
+            chart_config=dict(enabled=True, type="bar", label_mode="label")))
+        self.assertEqual(result["chart"]["value_key"], "cnt")
+        self.assertEqual(sum(result["chart"]["values"]), 3)
+        self.assertEqual(result["chart"]["display_rows"][0]["state"], "Pending")
+        self.assertEqual(result["chart"]["matrix_rows"][0]["state"], "0")
+
+    def test_history_after_intervening_turns(self):
+        sql = "SELECT region, SUM(cost) AS amount FROM invoices WHERE state=1 GROUP BY region"
+        history = [dict(role="assistant", content="Approved only", sql=sql)]
+        history.extend(dict(role="user", content="explain") for _ in range(10))
+        for mode in ("sql","agent"):
+            request = dict(self.request, mode=mode, prompt="show labels", previous_chart=dict(type="pie"),
+                           history=history, report_state={"filters":[{"column":"region","op":"eq","value":"a"}]})
+            result = self.db.handle_chat(request)
+            self.assertEqual(result["chart"]["type"], "pie")
+            self.assertEqual(result["chart"]["values"], [6,7])
+            with patch.object(self.db, "_call_llm", side_effect=RuntimeError("captured")) as model:
+                with self.assertRaisesRegex(RuntimeError, "captured"):
+                    self.db.handle_chat(dict(request, prompt="break that down by day"))
+                self.assertIn(sql, str(model.call_args))
+                self.assertIn('["region","eq","a"]', str(model.call_args))
 
     def test_label_edits(self):
         for prompt in ("show the name or title of each category instead of its numerical value",

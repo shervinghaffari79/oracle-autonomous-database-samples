@@ -20,7 +20,13 @@ Run **Qwen4-35B-A3B** (~57B total parameters: 35B MoE / 3B active + 20.5B Engram
 3. In **Search with AI**, try "Show a pie chart of total amount by status", then "Only invoices over 500", then "Show category names instead of values". Filters, sorting, visible columns and chart settings carry forward. The last command changes the captions while preserving the numeric measure and grouping. **Edit chart → Data labels** offers the same choice. Numeric scales and the data table remain available.
 4. Open **History** to inspect previous prompts, answers and SQL. Choose **Resume** to rerun the latest report on the currently connected source, or **New conversation** to start fresh. **Delete** removes a thread while retaining the dictionary. The assistant drawer also retains its conversation, SQL and charts.
 
-When a title is unavailable the chart keeps the stored category. For a label-only request the app can also match an unambiguous pair such as `category_id` and `category_name`. Use a dictionary lookup when several names are possible. For joins, the model must carry filters into the revised SQL. Inspect the SQL and filter chips before relying on a result.
+**Chart labels.** Choose **Category names**, **Values**, **Names and values**, or **Hide annotations** in **Edit chart → Data labels**. You can also ask “Show labels and values” or “Hide data labels”. A small slice may show only its value or leave its annotation in the legend. The breakdown table retains full labels. Matrix JSON and CSV exports retain the underlying codes.
+
+For name requests, the report checks dictionary entries and configured lookups first. It can fill missing names from an unambiguous `category_id` and `category_name` pair or a single-column foreign key with one recognizable title field. A code with conflicting titles stays visible as a code.
+
+**Adding filters.** Conditions on different fields apply together. Equality and `IN` choices on the same field form one set of alternatives, with up to 50 distinct values. Lower and upper bounds apply together. Switching to **Search with AI** retains the active row or column search. Remove its chip to clear that search.
+
+For a joined report, put the selected table first in `FROM` and reference it once. The report applies the chips to that input before joining and aggregating. Filtered custom SQL supports a single direct `SELECT`. Compound queries, nested selects, self-joins, comments and existing `WITH` clauses are unsupported for this operation. Conditions written directly in SQL remain part of the query when you remove a chip.
 
 ### Storage and model context
 
@@ -28,7 +34,11 @@ History and definitions use this browser's local storage for the current site, d
 
 Saved conversations include report configurations, SQL, prompts, answers, filters and assistant chart data. Report rows are fetched again on resume. Use a private browser profile for sensitive work. The proxy still shares one active database across clients. Browser storage does not provide server-side user isolation.
 
-The report planner receives the current configuration, up to four recent prompt/answer pairs, and a bounded selection of business metadata. Mentioned fields and values take priority. Up to four lookup tables are sampled (100 rows each, up to 12 examples per field in the prompt). Use explicit entries for important values outside that sample. Displayed codes are resolved separately in batches. SQL and Agent requests also receive dictionary context and recent SQL. Definitions and data sent to the model are visible to the configured inference service. Simple label edits and structured clarification choices skip model inference and table profiling.
+The report planner receives the current configuration, the opening request and up to four recent prompt/answer pairs with compact report settings. SQL and Agent use separate histories. Each receives up to eight recent messages, the last successful SQL for that mode, and the active report settings. Current settings take precedence over historical snapshots.
+
+The planner prioritizes the selected table, named fields, related tables and declared keys before limiting schema context. Up to 16 relevant columns receive statistical profiles for report requests. SQLite and Oracle metadata include available primary and foreign keys. Multi-column relationships keep their key order. Oracle metadata is limited to the loaded catalog and the connected user's dictionary access. Check the generated join and grouping when relationships are missing or multiple paths exist.
+
+Mentioned fields and values take priority in the business dictionary. Up to four lookup tables are sampled (100 rows each, up to 12 examples per field in the prompt). Use explicit entries for important values outside that sample. Displayed codes are resolved separately in batches. Definitions and data sent to the model are visible to the configured inference service. Simple label edits and structured clarification choices skip model inference and table profiling.
 
 ## Other relational databases and nested inputs
 

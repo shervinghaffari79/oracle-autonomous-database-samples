@@ -33,6 +33,7 @@ class BrowserTest(unittest.TestCase):
                 sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome", headless=True)
             page = browser.new_page()
+            page.route("https://**/*", lambda route: route.abort())
             page.set_default_timeout(5000)
             errors = []
             page.on("pageerror", lambda err: errors.append(str(err)))
@@ -78,6 +79,46 @@ class BrowserTest(unittest.TestCase):
                     return buildChartSvg(chart,700,350);
                 }""",kind)
                 self.assertIn("Ready", svg, kind)
+            # Check the mark itself, not just the axis or legend, in both renderers.
+            for kind in ["bar","horizontalBar","line","pie","doughnut","polarArea","radar","scatter","bubble"]:
+                drawn, svg = page.evaluate("""type => {
+                    const chart = {...state.lastResult.chart, type, label_mode:'both'};
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d'), drawn = [];
+                    const draw = ctx.fillText.bind(ctx);
+                    ctx.fillText = (s,...args) => { drawn.push(String(s)); draw(s,...args); };
+                    drawChartOnCanvas(canvas,chart,700,350,1);
+                    return [drawn,buildChartSvg(chart,700,350)];
+                }""",kind)
+                self.assertIn("Ready - 6", drawn, kind)
+                self.assertIn(">Ready - 6</text>", svg, kind)
+            for kind in ["scatter","bubble"]:
+                svg = page.evaluate("""type => buildChartSvg({...state.lastResult.chart,type,
+                    label_mode:'value'},700,350)""",kind)
+                self.assertNotIn("Ready", svg)
+                self.assertIn(">6</text>", svg)
+
+            # Column search remains a removable constraint while AI edits the chart.
+            page.click('#search-pills [data-mode="col:status"]')
+            page.fill("#search-input","1")
+            page.click("#search-run-btn")
+            page.wait_for_function("state.lastResult?.total_rows === 1")
+            page.click("#search-pills .ai-pill")
+            ask("show labels and values")
+            self.assertEqual(page.evaluate("state.lastResult.chart.values"), [6])
+            self.assertEqual(page.evaluate("state.lastResult.chart.label_mode"), "both")
+            self.assertEqual(page.locator("#chips-bar .filter-chip").count(), 2)
+            page.reload()
+            page.wait_for_function("state.lastResult?.rows.length === 3")
+            page.click("#history-btn")
+            page.click("#threads summary")
+            page.click("#threads .primary")
+            page.wait_for_function("state.lastResult?.chart?.label_mode === 'both'")
+            self.assertEqual(page.evaluate("state.lastResult.chart.values"), [6])
+            page.locator("#chips-bar .filter-chip").last.locator("button").click()
+            page.wait_for_function("state.lastResult?.total_rows === 2")
+            self.assertEqual(page.evaluate("state.lastResult.chart.values"), [10,6])
+            self.assertEqual(model.call_count, 2)
             page.click("#history-btn")
             page.click("#history-modal > .modal > .modal-actions .primary")
             page.wait_for_function("state.lastResult?.rows.length === 3")

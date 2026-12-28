@@ -119,7 +119,7 @@ class ReportTests(unittest.TestCase):
         cur.fetchmany.side_effect = [
             [("ORDERS", 900000, "table")],
             [("ORDERS", "ID", "NUMBER"), ("ORDERS", "DOC", "CLOB"), ("ORDERS", "BIN", "BLOB")],
-            [], [], [(i,) for i in range(6)]]
+            [], [], [("ORDERS", "P", "PK_ORD", "ID", None, None, None)], [], [(i,) for i in range(6)]]
         cur.description = [("ID",)]
         with patch.object(self.db, "oracle_conn", conn), patch.object(self.db, "oracle_info", {"user":"ME", "major_version":19}):
             self.db.switch_oracle_schema("HR", "ord")
@@ -133,7 +133,8 @@ class ReportTests(unittest.TestCase):
             self.assertIn("FETCH FIRST 6 ROWS ONLY", result["sql"])
             self.assertIn("DBMS_LOB.SUBSTR", result["sql"])
             self.assertIn("<BINARY>", result["sql"])
-            self.assertEqual(cur.execute.call_count, 4)
+            self.assertEqual(cur.execute.call_count, 5)
+            self.assertEqual(self.db._resolve_table("ORDERS")["primary_key"], ["ID"])
             self.db.oracle_info["major_version"] = 11
             self.assertIn("ROWNUM <= 11", self.db._oracle_limit_sql("SELECT ID FROM ORDERS", 6, 5))
 
